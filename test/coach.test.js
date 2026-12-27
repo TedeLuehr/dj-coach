@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDecoder } from "../js/midi.js";
+import { createDecoder } from "../js/controllers.js";
 import { nearest, scoreFades, scoreStart, scoreSwap } from "../js/scoring.js";
 import { BLOCKS, BPM, renderTrack } from "../js/tracks.js";
 
@@ -24,7 +24,7 @@ test("decoder reports button presses but not releases", () => {
   const decode = createDecoder();
   assert.deepEqual(decode([0x91, 0x0b, 127]), { type: "button", key: "playB" });
   assert.equal(decode([0x91, 0x0b, 0]), null);
-  assert.equal(decode([0xb0, 0x22, 65]), null); // jog wheel is ignored
+  assert.equal(decode([0xb0, 0x29, 65]), null); // jog wheel with SHIFT is ignored
 });
 
 test("start: on the one is perfect, two beats late is not", () => {

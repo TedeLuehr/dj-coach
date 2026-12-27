@@ -1,7 +1,8 @@
 // Every exercise: what to do, the mixer position to start from, the live
 // prompts and how a finished run is judged. All timing is in deck A beats.
-import { BLOCK, bassLevel, scoreFades, scoreGesture, scoreSwap, scoreSweep, segments, settledFrom } from "./scoring.js";
+import { BLOCK, bassLevel, ramp, scoreFades, scoreGesture, scoreSwap, scoreSweep, segments, settledFrom } from "./scoring.js";
 import { clock } from "./tracks.js";
+import { faderFor, pitch } from "./transport.js";
 
 const up = (d) => ({ key: `vol${d}`, ok: (v) => v > 0.85, preset: 1, text: `Lautstärke-Fader ${d} ganz hoch` });
 const down = (d) => ({ key: `vol${d}`, ok: (v) => v < 0.04, preset: 0, text: `Lautstärke-Fader ${d} ganz runter` });
@@ -10,6 +11,8 @@ const cut = (d) => ({ key: `low${d}`, ok: (v) => v < 0.06, preset: 0, text: `LOW
 const centre = { key: "xfade", ok: (v) => v > 0.35 && v < 0.65, preset: 0.5, text: "Crossfader in die Mitte" };
 const left = { key: "xfade", ok: (v) => v < 0.04, preset: 0, text: "Crossfader ganz nach links" };
 const filterOff = { key: "filterA", ok: (v) => v > 0.44 && v < 0.56, preset: 0.5, text: "Filter-Regler (CFX) A in die Mitte" };
+
+const tempoCentre = (d) => ({ key: `tempo${d}`, ok: (v) => v > 0.47 && v < 0.53, preset: 0.5, text: `Tempo-Regler ${d} in die Mitte` });
 
 const EQ = { high: "HI", mid: "MID", low: "LOW" };
 const open = (band, d) => ({ key: band + d, ok: (v) => v > 0.42 && v < 0.6, preset: 0.5, text: `${EQ[band]}-Regler ${d} in die Mitte` });
@@ -77,16 +80,95 @@ const judgeHandOver = (run, weight, band, target) => [
     name: `${EQ[band]} B`, missing: `${EQ[band]} B war am Ende nicht in der Mitte.`,
     tip: `Leg die rechte Hand früh an ${EQ[band]} B und dreh genau auf der Eins.` }),
 ];
+// Buttons: the same kind of goal, but the button and the state it changes differ.
+const push = (beat, button, action, to, when, hint) => ({ ...quick(beat, action, to, when, hint), controls: [button] });
+const LOOP_KEY = "Am FLX4 die Taste 4 BEAT/EXIT über dem Jogwheel.";
+const loopOn = (beat, when, hint = LOOP_KEY) => push(beat, "loopA", "Loop einschalten", { loopA: 4 }, when, hint);
+const loopOff = (beat, when, hint = "Noch mal 4 BEAT/EXIT, dann läuft der Song weiter.") => push(beat, "loopA", "Loop ausschalten", { loopA: 0 }, when, hint);
+const pad = (beat, number, action, to, when, hint) => push(beat, `pad${number}A`, action, to, when, hint);
+
+const judgeLoop = (run, weight, length, target, name, tip) => hit(run, weight, {
+  from: target - 7, to: target + 7, target, done: (s) => s.loopA === length, begun: (s) => s.loopA === length,
+  name, missing: `${name} fehlte.`, tip,
+});
+const judgePad = (run, weight, key, value, target, name) => hit(run, weight, {
+  from: target - 14, to: target + 14, target, done: (s) => s[key] === value, begun: (s) => s[key] === value,
+  name, missing: `${name} fehlte.`, tip: "Leg den Finger früh auf das Pad und drück genau auf der Eins.",
+});
+const loopLine = { name: "Länge des Loops", value: (s) => s.loopA / 4 };
+
+// Tempo. `ratio` is how fast deck B runs with its fader in the middle, compared
+// to deck A; `kicks` are [beat, offset] pairs at which B gets out of step.
+const percent = (x) => Math.abs(x * 100).toFixed(1).replace(".", ",");
+const tempoError = (ratio, state) => ratio * pitch(state.tempoB) - 1;
+const tempoHint = (ratio) => (state) => {
+  const error = tempoError(ratio, state);
+  if (Math.abs(error) < 0.0015) return "Passt. Lass den Regler genau so stehen.";
+  return error < 0 ? `B ist ${percent(error)} % zu langsam. Regler zu dir ziehen.` : `B ist ${percent(error)} % zu schnell. Regler von dir wegschieben.`;
+};
+const phaseHint = (state) => {
+  if (Math.abs(state.phaseB) < 0.035) return "Passt. Hände weg vom Jogwheel.";
+  return state.phaseB < 0 ? "B hinkt hinterher. Schieb das Jogwheel am Rand nach vorn." : "B ist voraus. Brems das Jogwheel am Rand.";
+};
+const matchTempo = (from, until, ratio) => ({
+  ...slow(from, until, "tempoB", 0.5, faderFor(1 / ratio), "Tempo B angleichen", "Sobald B läuft, über mehrere Takte", "Schieb den Tempo-Regler von B, bis beide gleich schnell laufen."),
+  live: tempoHint(ratio),
+});
+const pushBeats = ([beat, offset], until, when) => ({
+  ...slow(beat, until, "phaseB", offset, 0, "B auf den Beat schieben", when, "Jogwheel B am Rand anschieben oder bremsen."),
+  controls: ["jogB"], live: phaseHint,
+});
+
+// Average of `measure` over a window, weighted by time.
+const average = (initial, log, from, to, measure) => segments(initial, log, from, to)
+  .reduce((sum, p) => sum + measure(p.state) * (p.to - p.from), 0) / (to - from);
+
+function judgeTempo(run, weight, ratio, from, to) {
+  const error = average(run.initial, run.log, from, to, (s) => Math.abs(tempoError(ratio, s)));
+  const points = ramp(error, 0.002, 0.015);
+  return part(weight, { points, text: points === 100 ? "Das Tempo von B stimmt."
+    : `B lief am Ende noch ${percent(error)} % ${average(run.initial, run.log, from, to, (s) => tempoError(ratio, s)) > 0 ? "zu schnell" : "zu langsam"}.` },
+  "Wird der Versatz mit jedem Takt größer, stimmt das Tempo noch nicht. Schieb in kleinen Schritten nach.");
+}
+
+function judgePhase(run, weight, [kick, offset], from, to, name) {
+  const log = run.log.filter((e) => e.key === "phaseB" && e.beat >= kick);
+  const beats = average({ phaseB: offset }, log, from, to, (s) => Math.abs(s.phaseB));
+  const ms = Math.round((beats * 60000) / clock.bpm);
+  return part(weight, { points: ramp(ms, 20, 80), text: ms <= 20 ? `${name}: Die Beats liegen genau aufeinander.` : `${name}: Die Beats lagen am Ende noch ${ms} ms auseinander.` },
+    "Klingt die Kick doppelt, bist du daneben. Gib kleine Stupser und hör nach jedem hin.");
+}
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const RATIOS = [0.962, 0.968, 0.976, 1.024, 1.031, 1.037];
+
+const matching = (ratio) => ({ ratio, prompts: [matchTempo(12, 44, ratio)] });
+const nudging = (kicks) => ({
+  kicks,
+  prompts: [
+    pushBeats(kicks[0], 28, "Sobald B aus dem Takt gerät"),
+    pushBeats(kicks[1], 60, "Mit dem nächsten Block"),
+    pushBeats(kicks[2], 92, "Mit dem Block danach"),
+  ],
+});
+const byHand = (ratio, offset) => ({
+  ratio, kicks: [[44, offset]],
+  prompts: [
+    matchTempo(12, 40, ratio),
+    pushBeats([44, offset], 62, "1 Takt später, über 4 Takte"),
+    ...handOver("low", 72, "2 Takte später", "1 Takt später"),
+  ],
+});
+
 const BEFORE = "1 Takt vor dem neuen Block";
 const ON = "Auf der Eins des neuen Blocks";
 
 export const LEVELS = [
-  { name: "Geführt", text: "Ein Griff nach dem anderen, mit Countdown und Marken am Mischpult." },
-  { name: "Weniger Hilfe", text: "Beide Hände zusammen. Die Stellen siehst du nur noch in der Wellenform." },
+  { name: "Geführt", text: "Mit Countdown, Ansagen und Marken am Mischpult." },
+  { name: "Weniger Hilfe", text: "Der Coach sagt nur noch, was dran ist. Den Moment zählst du selbst." },
   { name: "Ohne Hilfe", text: "Keine Ansagen, keine Zahlen, keine Marken. Du hörst selbst, wann es losgeht." },
 ];
 
-export const GROUPS = ["Grundlagen", "Übergänge", "Effekte und Tricks", "Abschluss"];
+export const GROUPS = ["Grundlagen", "Übergänge", "Effekte und Tricks", "Cue-Punkte", "Loops", "Tempo", "Abschluss"];
 
 export const EXERCISES = [
   {
@@ -435,7 +517,266 @@ export const EXERCISES = [
     },
   },
   {
-    id: "final", group: 3, name: "Kompletter Übergang",
+    id: "cueset", group: 3, name: "Hot Cues setzen",
+    shape: { a: [[0, 0.5], [0.3, 0.5], [0.3, 0.75], [0.6, 0.75], [0.6, 1], [0.85, 1], [0.85, 0.6], [1, 0.6]], b: [[0, 0], [1, 0]] },
+    short: "Drei wichtige Stellen auf Pads speichern",
+    detail: "Nur Deck A, Pad-Modus HOT CUE. Bei jedem neuen Block speicherst du die Stelle auf einem leeren Pad. Danach findest du sie immer mit einem Druck.",
+    setup: [up("A"), flat("A"), left],
+    startBeat: 16, endBeat: 106, pads: "set",
+    prompts: [
+      pad(32, 1, "Pad 1 drücken", { cue1A: 1 }, ON, "Damit speicherst du den Einstieg."),
+      pad(64, 2, "Pad 2 drücken", { cue2A: 1 }, "Auf der Eins des nächsten Blocks", "Hier wird der Song am stärksten."),
+      pad(96, 3, "Pad 3 drücken", { cue3A: 1 }, "Auf der Eins des Blocks danach", "Hier wird es wieder ruhiger, gut zum Aussteigen."),
+    ],
+    judge: (run) => ({
+      parts: [
+        judgePad(run, 0.34, "cue1A", 1, 32, "Cue 1"),
+        judgePad(run, 0.33, "cue2A", 1, 64, "Cue 2"),
+        judgePad(run, 0.33, "cue3A", 1, 96, "Cue 3"),
+      ],
+      chart: { from: 16, to: 106, target: 64, lines: [{ name: "Gespeicherte Cues", value: (s) => (s.cue1A + s.cue2A + s.cue3A) / 3 }],
+        ideal: [[16, 0], [32, 0], [32, 1 / 3], [64, 1 / 3], [64, 2 / 3], [96, 2 / 3], [96, 1], [106, 1]] },
+    }),
+  },
+  {
+    id: "cuejump", group: 3, name: "Mit Hot Cues springen",
+    shape: { a: [[0, 0.5], [0.2, 0.5], [0.2, 1], [0.5, 1], [0.5, 0.3], [0.8, 0.3], [0.8, 1], [1, 1]], b: [[0, 0], [1, 0]] },
+    short: "Im Song vor und zurück, ohne aus dem Takt zu kommen",
+    detail: "Auf Deck A sind schon zwei Hot Cues gesetzt: Pad 2 ist der stärkste Teil, Pad 3 ein ruhiger. Springst du auf der Eins, klingt es, als wäre der Song so gebaut.",
+    setup: [up("A"), flat("A"), left],
+    startBeat: 16, endBeat: 106, pads: "jump", cues: { A: { 2: 64, 3: 128 } },
+    prompts: [
+      pad(32, 2, "Pad 2: zum starken Teil", { jumpA: 2 }, ON, "Pad 2 auf Deck A, genau auf der Eins."),
+      pad(64, 3, "Pad 3: zum ruhigen Teil", { jumpA: 3 }, "Auf der Eins des nächsten Blocks", "Pad 3 auf Deck A."),
+      pad(96, 2, "Pad 2: wieder zum starken Teil", { jumpA: 2 }, "Auf der Eins des Blocks danach", "Noch einmal Pad 2."),
+    ],
+    judge: (run) => ({
+      parts: [
+        judgePad(run, 0.34, "jumpA", 2, 32, "Der erste Sprung"),
+        judgePad(run, 0.33, "jumpA", 3, 64, "Der zweite Sprung"),
+        judgePad(run, 0.33, "jumpA", 2, 96, "Der dritte Sprung"),
+      ],
+    }),
+  },
+  {
+    id: "cuestart", group: 3, name: "Vom Hot Cue starten",
+    shape: { a: [[0, 1], [0.4, 1], [0.4, 0.5], [0.6, 0.5], [0.85, 0]], b: [[0.5, 0], [0.5, 1], [1, 1]] },
+    short: "B direkt mit dem starken Teil einsteigen lassen",
+    detail: "B hat ein langes Intro, das du heute nicht brauchst. Auf Pad 2 liegt die Stelle, an der der Bass kommt. Von dort startest du B.",
+    setup: [up("A"), up("B"), flat("A"), flat("B"), centre],
+    startBeat: 8, targets: [T], bFrom: 32, endBeat: 56, cues: { B: { 2: 32 } },
+    startAction: "Pad 2 auf Deck B", startControls: ["pad2B"], startHint: "B springt zum Hot Cue und läuft sofort los.",
+    prompts: [
+      quick(28, "LOW A raus", { lowA: 0 }, BEFORE, "Mach Platz für den Bass von B: LOW A ganz nach links."),
+      slow(36, 52, "volA", 1, 0, "Fader A langsam runter", "1 Takt später, über 4 Takte", "Folge der Marke am Fader."),
+    ],
+    judge(run) {
+      return {
+        parts: [
+          hit(run, 0.3, { from: 12, to: 34, target: 28, done: (s) => s.lowA < 0.06, begun: (s) => s.lowA < 0.4,
+            name: "LOW A", missing: "Der Bass von A war beim Start von B noch offen.", tip: "Nimm A den Bass einen Takt vor dem Start weg." }),
+          part(0.4, run.starts.get(T) ?? { points: 0, text: "Deck B wurde nicht gestartet." }, "Leg den Finger früh auf Pad 2 und drück genau auf der Eins."),
+          part(0.3, scoreSweep(run, { key: "volA", from: 36, to: 52, start: 1, end: 0, name: "Fader A" }), "Vier Takte lang ein kleines Stück nach dem anderen."),
+        ],
+        chart: { from: 8, to: 56, target: T, lines: [bassLines[0], { name: "Fader A", value: (s) => s.volA, dashed: true }] },
+      };
+    },
+  },
+  {
+    id: "cueout", group: 3, name: "Abkürzung ins Outro",
+    shape: { a: [[0, 1], [0.25, 1], [0.25, 0.5], [0.7, 0.45], [0.95, 0]], b: [[0.5, 0], [0.7, 0.8], [1, 1]] },
+    short: "Zum Ende von A springen und dort mischen",
+    detail: "Der Song zieht sich und du willst weiter. Pad 4 bringt A zum Outro. Dort laufen fast nur Drums, und B passt gut dazu.",
+    setup: [up("A"), down("B"), flat("A"), flat("B"), centre],
+    startBeat: 16, targets: [64], startWhen: "Auf der Eins des nächsten Blocks", bIntro: true, endBeat: 100, pads: "jump", cues: { A: { 4: 128 } },
+    prompts: [
+      pad(32, 4, "Pad 4: ins Outro springen", { jumpA: 4 }, ON, "Pad 4 auf Deck A, genau auf der Eins."),
+      slow(68, 80, "volB", 0, 1, "Fader B langsam hoch", "1 Takt später, über 3 Takte", "Folge der Marke am Fader."),
+      slow(84, 94, "volA", 1, 0, "Fader A langsam runter", "1 Takt später, bis A zu Ende ist", "Folge der Marke am Fader."),
+    ],
+    judge: (run) => ({
+      parts: [
+        judgePad(run, 0.3, "jumpA", 4, 32, "Der Sprung ins Outro"),
+        part(0.3, run.starts.get(64) ?? { points: 0, text: "Deck B wurde nicht gestartet." }, "Zähl nach dem Sprung acht Takte und starte B auf der Eins."),
+        part(0.2, scoreSweep(run, { key: "volB", from: 68, to: 80, start: 0, end: 1, name: "Fader B" }), "Fang mit B an, sobald es läuft."),
+        part(0.2, scoreSweep(run, { key: "volA", from: 84, to: 94, start: 1, end: 0, name: "Fader A" }), "A muss weg sein, bevor der Song zu Ende ist."),
+      ],
+      chart: { from: 16, to: 100, target: 64, lines: [{ name: "Fader A", value: (s) => s.volA }, { name: "Fader B", value: (s) => s.volB }],
+        ideal: [[16, 0], [68, 0], [80, 1], [100, 1]] },
+    }),
+  },
+  {
+    id: "loopset", group: 4, name: "Loop an und aus",
+    shape: { a: [[0, 1], [0.25, 1], [0.25, 0.7], [0.75, 0.7], [0.75, 1], [1, 1]], b: [[0, 0], [1, 0]] },
+    short: "Einen Takt festhalten und wieder loslassen",
+    detail: "Nur Deck A. Ein Loop wiederholt vier Schläge, bis du ihn ausschaltest. Halt ihn 8 Takte lang, dann stimmen danach auch die Blöcke wieder.",
+    setup: [up("A"), flat("A"), left],
+    startBeat: 16, endBeat: 76,
+    prompts: [loopOn(T, ON), loopOff(64, "Genau 8 Takte später")],
+    judge: (run) => ({
+      parts: [
+        judgeLoop(run, 0.5, 4, T, "Der Loop-Start", "Drück genau auf der Eins. Startet der Loop daneben, holpert jede Wiederholung."),
+        judgeLoop(run, 0.5, 0, 64, "Der Ausstieg", "Zähl im Loop weiter: Jede Wiederholung ist ein Takt, nach acht drückst du."),
+      ],
+      chart: { from: 16, to: 76, target: 64, lines: [loopLine] },
+    }),
+  },
+  {
+    id: "looproll", group: 4, name: "Loop halbieren",
+    shape: { a: [[0, 1], [0.2, 1], [0.2, 0.6], [0.45, 0.6], [0.45, 0.7], [0.65, 0.7], [0.65, 0.85], [0.8, 0.85], [0.8, 1], [1, 1]], b: [[0, 0], [1, 0]] },
+    short: "Mit immer kürzeren Loops Spannung aufbauen",
+    detail: "Nur Deck A. Aus vier Schlägen werden zwei, dann einer. Es wird immer hektischer, und auf der Eins lässt du los.",
+    setup: [up("A"), flat("A"), left],
+    startBeat: 20, endBeat: 76,
+    prompts: [
+      loopOn(T, ON),
+      push(48, "halfA", "Loop halbieren", { loopA: 2 }, "4 Takte später", "Das ist CUE/LOOP CALL, die linke der beiden Tasten."),
+      push(56, "halfA", "Noch mal halbieren", { loopA: 1 }, "2 Takte später", "Dieselbe Taste noch einmal."),
+      loopOff(64, "Auf der Eins des nächsten Blocks", "4 BEAT/EXIT, genau auf der Eins."),
+    ],
+    judge: (run) => ({
+      parts: [
+        judgeLoop(run, 0.25, 4, T, "Der Loop-Start", "Der Loop muss genau auf der Eins beginnen."),
+        judgeLoop(run, 0.2, 2, 48, "Das erste Halbieren", "Halbier nach vier Takten, also zur Hälfte des Blocks."),
+        judgeLoop(run, 0.2, 1, 56, "Das zweite Halbieren", "Zwei Takte vor dem neuen Block halbierst du noch einmal."),
+        judgeLoop(run, 0.35, 0, 64, "Das Loslassen", "Das Loslassen zählt am meisten: genau auf die Eins."),
+      ],
+      chart: { from: 20, to: 76, target: 64, lines: [loopLine], ideal: [[20, 0], [32, 0], [32, 1], [48, 1], [48, 0.5], [56, 0.5], [56, 0.25], [64, 0.25], [64, 0], [76, 0]] },
+    }),
+  },
+  {
+    id: "loopmix", group: 4, name: "Loop-Übergang",
+    shape: { a: [[0, 1], [0.2, 1], [0.2, 0.7], [0.65, 0.7], [0.65, 0.45], [0.95, 0]], b: [[0.4, 0], [0.4, 0.5], [0.65, 0.5], [0.65, 1], [1, 1]] },
+    short: "A im Loop festhalten, bis B übernommen hat",
+    detail: "Song A ist fast zu Ende und B läuft noch nicht. Der Loop hält A fest. So hast du alle Zeit der Welt für den Übergang.",
+    setup: [up("A"), up("B"), flat("A"), cut("B"), centre],
+    startBeat: 16, targets: [64], startWhen: "Auf der Eins des nächsten Blocks", bIntro: true, endBeat: 122,
+    prompts: [
+      loopOn(T, ON),
+      quick(96, "Bass tauschen", { lowA: 0, lowB: 0.5 }, "Auf der Eins des Blocks danach", "Linke Hand an LOW A, rechte Hand an LOW B."),
+      slow(100, 116, "volA", 1, 0, "Fader A langsam runter", "1 Takt später, über 4 Takte", "A läuft weiter im Loop, bis der Fader unten ist."),
+    ],
+    guided: {
+      prompts: [
+        loopOn(T, ON),
+        ...handOver("low", 96, "7 Takte später", "Auf der Eins des Blocks danach"),
+        slow(100, 116, "volA", 1, 0, "Fader A langsam runter", "1 Takt später, über 4 Takte", "A läuft weiter im Loop, bis der Fader unten ist."),
+      ],
+      judge(run) {
+        const usual = EXERCISES.find((e) => e.id === "loopmix").judge(run);
+        const [loop, start, , fade] = usual.parts;
+        return { ...usual, parts: [loop, start, ...judgeHandOver(run, 0.3, "low", 96), fade] };
+      },
+    },
+    judge: (run) => ({
+      parts: [
+        judgeLoop(run, 0.25, 4, T, "Der Loop-Start", "Setz den Loop auf der Eins, sonst holpert er bis zum Schluss."),
+        part(0.25, run.starts.get(64) ?? { points: 0, text: "Deck B wurde nicht gestartet." }, "Zähl im Loop acht Takte mit und starte B auf der Eins."),
+        judgeSwap(run, 96, 70, 122, 0.3),
+        part(0.2, scoreSweep(run, { key: "volA", from: 100, to: 116, start: 1, end: 0, name: "Fader A" }), "Lass dir beim Ausblenden vier Takte Zeit."),
+      ],
+      chart: { from: 60, to: 122, target: 96, lines: bassLines },
+    }),
+  },
+  {
+    id: "loophold", group: 4, name: "Den Drop festhalten",
+    shape: { a: [[0, 1], [0.6, 1], [0.6, 0]], b: [[0, 0.35], [0.6, 0.35], [0.6, 1], [1, 1]] },
+    short: "B wartet im Loop, bis du es loslässt",
+    detail: "B hängt im letzten Takt vor seinem starken Teil fest. Schaltest du den Loop im letzten Takt des Blocks aus, kommt der Bass von B genau auf der Eins.",
+    setup: [up("A"), up("B"), flat("A"), flat("B"), centre],
+    startBeat: 8, bRunning: true, bLoop: { start: 28, length: 4 }, initial: { loopB: 4 }, endBeat: 48,
+    prompts: [
+      push(28, "loopB", "Loop B ausschalten", { loopB: 0 }, BEFORE, "4 BEAT/EXIT auf Deck B. Der Takt läuft noch zu Ende."),
+      quick(T, "Fader A runter", { volA: 0 }, ON, "In einem Ruck, B übernimmt."),
+    ],
+    judge(run) {
+      const out = run.log.find((e) => e.key === "loopB" && e.value === 0)?.beat ?? null;
+      const drop = out === null ? null : 4 * Math.floor(Math.round(out) / 4) + 4; // the bar still plays to its end
+      const release = drop === null ? { points: 0, text: "Der Loop von B lief bis zum Ende weiter." }
+        : drop === T ? { points: 100, text: "Der Bass von B kam genau auf dem neuen Block." }
+          : { points: ramp(Math.abs(drop - T), 0, 12), text: `Der Bass von B kam ${Math.abs(drop - T) / 4} ${Math.abs(drop - T) === 4 ? "Takt" : "Takte"} zu ${drop < T ? "früh" : "spät"}.` };
+      return {
+        parts: [
+          part(0.6, release, "Drück im letzten Takt des Blocks, also sobald die gelben Zahlen kommen."),
+          hit(run, 0.4, { from: 8, to: 48, target: T, done: (s) => s.volA < 0.05, begun: (s) => s.volA < 0.9,
+            name: "Fader A", missing: "Der Fader von A war am Ende noch oben.", tip: "Zieh A in einem Ruck runter, sobald der Bass von B kommt." }),
+        ],
+        chart: { from: 8, to: 48, target: T, lines: [{ name: "Fader A", value: (s) => s.volA }, { name: "Loop B", value: (s) => s.loopB / 4 }] },
+      };
+    },
+  },
+  {
+    id: "tempoup", group: 5, name: "Tempo langsam anziehen",
+    shape: { a: [[0, 0.55], [0.2, 0.55], [0.8, 1], [1, 1]], b: [[0, 0], [1, 0]] },
+    short: "Über 8 Takte schneller werden, ohne dass es auffällt",
+    detail: "Nur Deck A. Ziehst du das Tempo langsam an, steigt die Energie, und keiner merkt, warum. Mit einem Ruck hört es jeder.",
+    setup: [up("A"), flat("A"), left, tempoCentre("A")],
+    startBeat: 24, endBeat: 70, exact: true,
+    prompts: [slow(T, 64, "tempoA", 0.5, 0.8, "Tempo-Regler A langsam zu dir", "Mit dem neuen Block, über 8 Takte", "Ungefähr ein Drittel des Weges bis zum Anschlag. Zu dir heißt schneller.")],
+    judge: (run) => ({
+      parts: [part(1, scoreSweep(run, { key: "tempoA", from: T, to: 64, start: 0.5, end: 0.8, name: "Das Tempo" }),
+        "Schieb in winzigen Schritten, jeden Takt ein bisschen, und hör vor dem Anschlag auf.")],
+      chart: { from: 24, to: 70, target: 64, lines: [{ name: "Tempo A", value: (s) => (s.tempoA - 0.4) * 2 }], ideal: [[24, 0.2], [32, 0.2], [64, 0.8], [70, 0.8]] },
+    }),
+  },
+  {
+    id: "tempomatch", group: 5, name: "Tempo angleichen",
+    shape: { a: [[0, 0.8], [1, 0.8]], b: [[0, 0.4], [0.15, 0.4], [0.7, 0.8], [1, 0.8]] },
+    short: "Zwei verschieden schnelle Songs auf ein Tempo bringen",
+    detail: "B läuft jedes Mal anders, mal zu schnell, mal zu langsam. Der Coach setzt B alle vier Takte neu auf den Beat. Läuft es danach wieder auseinander, stimmt das Tempo noch nicht.",
+    setup: [up("A"), up("B"), flat("A"), cut("B"), centre, tempoCentre("B")],
+    startBeat: 8, bRunning: true, endBeat: 64, exact: true, resync: [16, 56],
+    ...matching(0.968), vary: () => matching(pick(RATIOS)),
+    judge(run) {
+      const found = settledFrom(window(run, 8, 62), (s) => Math.abs(tempoError(this.ratio, s)) < 0.005);
+      return {
+        parts: [
+          judgeTempo(run, 0.75, this.ratio, 54, 62),
+          part(0.25, found === null ? { points: 0, text: "Du warst am Ende noch nicht nah genug dran." }
+            : { points: ramp(found - 46, 0, 14), text: found <= 46 ? "Du hast es schnell gefunden." : "Du hast lange gesucht." },
+          "Schieb erst grob in die richtige Richtung, dann fein nach."),
+        ],
+        chart: { from: 8, to: 62, target: T, ideal: [[8, 0.5], [62, 0.5]],
+          lines: [{ name: "Tempo B (Mitte heißt gleich schnell)", value: (s) => Math.max(0, 0.5 + tempoError(this.ratio, s) * 10) }] },
+      };
+    },
+  },
+  {
+    id: "nudge", group: 5, name: "Mit dem Jogwheel nachschieben",
+    shape: { a: [[0, 0.8], [1, 0.8]], b: [[0, 0.8], [0.1, 0.8], [0.1, 0.45], [0.3, 0.8], [0.4, 0.8], [0.4, 0.45], [0.6, 0.8], [0.7, 0.8], [0.7, 0.45], [0.9, 0.8], [1, 0.8]] },
+    short: "Versetzte Beats wieder aufeinander legen",
+    detail: "Beide Songs sind gleich schnell, aber B gerät dreimal aus dem Takt. Du hörst dann zwei Kicks kurz hintereinander. Schieb B am Rand des Jogwheels wieder auf den Beat.",
+    setup: [up("A"), up("B"), flat("A"), cut("B"), centre],
+    startBeat: 0, bRunning: true, endBeat: 104, exact: true, tracksPhase: true,
+    ...nudging([[8, -0.3], [40, 0.25], [72, -0.2]]),
+    vary: () => nudging([8, 40, 72].map((beat) => [beat, pick([-1, 1]) * (0.18 + 0.02 * pick([0, 1, 2, 3, 4, 5, 6, 7]))])),
+    judge(run) {
+      return {
+        parts: this.kicks.map((kick, i) => judgePhase(run, [0.34, 0.33, 0.33][i], kick, kick[0] + 22, kick[0] + 31, `Versuch ${i + 1}`)),
+        chart: { from: 0, to: 104, target: 64, lines: [{ name: "Versatz von B (Mitte heißt genau auf dem Beat)", value: (s) => Math.max(0, 0.5 + s.phaseB) }], ideal: [[0, 0.5], [104, 0.5]] },
+      };
+    },
+  },
+  {
+    id: "beatmatch", group: 5, name: "Beatmatching von Hand",
+    shape: { a: [[0, 0.8], [0.85, 0.8], [0.85, 0.4], [1, 0.4]], b: [[0, 0.3], [0.15, 0.3], [0.45, 0.6], [0.5, 0.45], [0.7, 0.6], [0.85, 0.6], [0.85, 1], [1, 1]] },
+    short: "Tempo, Versatz und Bass-Tausch, alles ohne Sync",
+    detail: "So haben DJs früher jeden Übergang gemacht: erst das Tempo angleichen, dann die Beats aufeinander schieben, dann mischen. Kannst du das, rettet es dich immer, wenn Sync danebenliegt.",
+    setup: [up("A"), up("B"), flat("A"), cut("B"), centre, tempoCentre("B")],
+    startBeat: 8, bRunning: true, endBeat: 84, exact: true, resync: [16, 40], tracksPhase: true,
+    ...byHand(0.968, -0.25), vary: () => byHand(pick(RATIOS), pick([-0.3, -0.25, -0.2, 0.2, 0.25, 0.3])),
+    judge(run) {
+      const lows = judgeHandOver(run, 0.3, "low", 72);
+      return {
+        parts: [judgeTempo(run, 0.35, this.ratio, 58, 68), judgePhase(run, 0.35, this.kicks[0], 63, 68, "Versatz"), ...lows],
+        chart: { from: 8, to: 84, target: 64, lines: [
+          { name: "Tempo B (Mitte heißt gleich schnell)", value: (s) => Math.max(0, 0.5 + tempoError(this.ratio, s) * 10) },
+          { name: "Versatz von B", value: (s) => Math.max(0, 0.5 + s.phaseB), dashed: true }], ideal: [[8, 0.5], [84, 0.5]] },
+      };
+    },
+  },
+  {
+    id: "final", group: 6, name: "Kompletter Übergang",
     shape: { a: [[0, 1], [0.45, 1], [0.45, 0.7], [0.65, 0.65], [0.88, 0.2], [0.88, 0]], b: [[0.1, 0], [0.45, 0.7], [0.45, 1], [1, 1]] },
     short: "Alles zusammen in 16 Takten",
     detail: "Starten, einblenden, Bass tauschen, A mit dem Filter dünn drehen und verschwinden lassen. Schaffst du das, kannst du ein Set spielen.",
@@ -497,22 +838,31 @@ export const EXERCISES = [
 
 export const PASS = 80;
 
-// The exercise as it is played on a level (1 to 3). Only level 1 is guided.
-export const atLevel = (item, level) => (level === 1 && item.guided ? { ...item, ...item.guided } : item);
+// The exercise as it is played: one move after the other, or `together` with
+// both hands at once as in a club. Only some exercises know the difference.
+export const asPlayed = (item, together) => (!together && item.guided ? { ...item, ...item.guided } : item);
+
+const BUTTON = /^(play|pad|loop|half|fx)/;
+// How a step feels in the hands: a word for the badge.
+export function paceOf(goal) {
+  if (goal.live) return "Nach Gehör";
+  if (goal.until) return "Langsam";
+  if (goal.controls.every((key) => BUTTON.test(key))) return "Drücken";
+  return goal.controls.length > 1 ? "Beide Hände, schnell" : "Schnell";
+}
 
 // Everything still to do. Starting deck B is a goal like any other.
 export function goalsOf(item, prompts = item.prompts ?? [], starts = new Map()) {
   const open = item.targets && (item.repeats || !starts.size) ? item.targets.filter((t) => !starts.has(t)) : [];
   const start = (beat) => ({
-    beat, when: ON, action: item.startAction ?? "Play auf Deck B", hint: item.startHint ?? "Finger auf Play von Deck B.",
-    controls: item.startControls ?? ["playB"], to: item.startTo ?? {},
+    beat, when: item.startWhen ?? ON, action: item.startAction ?? "Play auf Deck B", hint: item.startHint ?? "Finger auf Play von Deck B.",
+    controls: item.startControls ?? ["playB"], to: item.startTo ?? {}, start: true,
   });
   return [...prompts, ...open.map(start)].sort((a, b) => a.beat - b.beat);
 }
 
-// The whole plan from start to end, as if deck B was started at the first chance.
-export function planOf(item) {
-  const [first] = item.targets ?? [];
+// The whole plan from start to end, with deck B started at `first`.
+export function planOf(item, first = item.targets?.[0]) {
   const goals = goalsOf({ ...item, targets: item.repeats ? item.targets : item.targets && [first] });
   return [...goals, ...(item.afterStart?.(first).prompts ?? [])];
 }
@@ -542,10 +892,12 @@ export function ideal(goal, beat) {
   return { [key]: goal.from + (end - goal.from) * share };
 }
 
-const CONTROL_NAMES = { vol: "Fader", low: "LOW", mid: "MID", high: "HI", filter: "CFX", play: "Play", xfade: "Crossfader", fx: "Beat FX" };
+const CONTROL_NAMES = {
+  loop: "Loop", half: "Loop", pad: "Pads", tempo: "Tempo", jog: "Jogwheel",
+  vol: "Fader", low: "LOW", mid: "MID", high: "HI", filter: "CFX", play: "Play", xfade: "Crossfader", fx: "Beat FX" };
 
 // Facts for the overview: which controls an exercise trains.
 export const facts = (item) => ({
   controls: [...new Set(planOf(item).flatMap((goal) => goal.controls)
-    .map((key) => CONTROL_NAMES[key] ?? CONTROL_NAMES[key.slice(0, -1)]))],
+    .map((key) => CONTROL_NAMES[key] ?? CONTROL_NAMES[key.replace(/\d?[AB]$/, "")]))],
 });

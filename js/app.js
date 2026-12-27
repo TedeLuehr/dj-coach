@@ -1,33 +1,45 @@
 import { Engine } from "./engine.js";
-import { atLevel, cue, EXERCISES, facts, goalsOf, GROUPS, ideal, LEVELS, PASS, planOf, stepsAhead } from "./exercises.js";
+import { asPlayed, cue, EXERCISES, facts, goalsOf, GROUPS, ideal, LEVELS, paceOf, PASS, planOf, stepsAhead } from "./exercises.js";
+import { setUpLearning, showDevice, stop as stopLearning } from "./learn-page.js";
 import { connectController } from "./midi.js";
 import { Mixer } from "./mixer.js";
+import { checksFor, straysOf } from "./readiness.js";
 import { currentPair, leaveSongs, setUpSongs } from "./song-page.js";
 import { prepare, seconds } from "./songs.js";
 import { renderKnowledge, renderMusic, renderPlan, touchMap } from "./pages.js";
 import { BLOCK, nearest, scoreStart, segments } from "./scoring.js";
-import { clock, PACKS, renderTrack } from "./tracks.js";
+import { BPM, clock, PACKS, renderTrack } from "./tracks.js";
+import { phase, pitch } from "./transport.js";
 import { $, best, bestKey, clockTime, make, top } from "./util.js";
 import { bandPeaks, Waves } from "./waves.js";
 
 const DEFAULTS = {
   volA: 1, volB: 1, lowA: 0.5, lowB: 0.5, midA: 0.5, midB: 0.5, highA: 0.5, highB: 0.5,
-  filterA: 0.5, filterB: 0.5, xfade: 0.5, fx: 0,
+  filterA: 0.5, filterB: 0.5, xfade: 0.5,
+  tempoA: 0.5, tempoB: 0.5,
 };
+// Not positions of a control but what the buttons switched on; every run starts afresh.
+const SWITCHES = { fx: 0, loopA: 0, loopB: 0, jumpA: 0, cue1A: 0, cue2A: 0, cue3A: 0, cue4A: 0, phaseB: 0 };
+const BEATS_PER_TICK = 0.002; // how far one tick of the jog wheel pushes a deck
 const EARLY_LIMIT = 12; // presses further from the target than this are ignored
 
 let engine = null;
 let hardware = false;
-let exercise = null; // as played on the current level
+let device = { status: "waiting" }; // see connectController
+let exercise = null; // as played with the current setting for two hands
 let level = Math.min(3, Math.max(1, Number(localStorage.getItem("dj-coach-level")) || 1));
+let together = localStorage.getItem("dj-coach-together") === "1"; // both hands at once
 let run = null; // current attempt, null while idle
 let showingResult = false;
 let hasChart = false;
-const state = { ...DEFAULTS };
+const state = { ...DEFAULTS, ...SWITCHES };
 const known = new Set(); // controls whose physical position has been reported
+// Does the position of this control come from the controller?
+const provides = (key) => hardware && device.has(key);
 const mixer = new Mixer($("mixer"), {
   onControl: (key, value) => setControl(key, value),
   onPress: (key) => press(key),
+  onJog: (key, ticks) => jog(key, ticks),
 });
 const waves = new Waves($("waves"));
 const preview = new Waves($("preview"));
@@ -40,8 +52,9 @@ function route() {
   if (run) cancel();
   const [, page, id] = location.hash.split("/");
   const found = page === "uebung" && EXERCISES.find((item) => item.id === id);
-  exercise = found ? atLevel(found, level) : null;
+  exercise = found ? asPlayed(found, together) : null;
   leaveSongs();
+  stopLearning();
   const view = exercise ? "exercise" : page in TITLES ? page : "home";
   showingResult = false;
   for (const name of Object.keys(TITLES)) $(name).hidden = name !== view;
@@ -53,7 +66,7 @@ function route() {
   if (view === "exercise") openExercise();
   if (view === "home") renderHome();
   if (view === "plan") renderPlan();
-  if (view === "wissen") renderKnowledge();
+  if (view === "wissen") renderKnowledge(id);
   if (view === "musik") title = renderMusic(id).name;
   document.title = `${title} – DJ-Coach`;
   scrollTo(0, 0);
@@ -192,6 +205,15 @@ function renderPacks() {
   }));
 }
 
+const original = () => EXERCISES.find((item) => item.id === exercise.id);
+
+// Opens the exercise again after a setting has changed.
+function replay() {
+  exercise = asPlayed(original(), together);
+  showingResult = false;
+  openExercise();
+}
+
 function renderLevels() {
   $("levels").replaceChildren(...LEVELS.map(({ name }, i) => {
     const button = make("button", { type: "button", className: "pad", textContent: name, disabled: Boolean(run) });
@@ -199,14 +221,26 @@ function renderLevels() {
     button.onclick = () => {
       level = i + 1;
       localStorage.setItem("dj-coach-level", level);
-      exercise = atLevel(EXERCISES.find((item) => item.id === exercise.id), level);
-      showingResult = false;
-      openExercise();
+      replay();
       $("levels").children[i].focus();
     };
     return button;
   }));
   $("level-text").textContent = LEVELS[level - 1].text;
+
+  $("hands-box").hidden = !original().guided;
+  $("hands").replaceChildren(...["Nacheinander", "Gleichzeitig"].map((name, i) => {
+    const button = make("button", { type: "button", className: "pad", textContent: name, disabled: Boolean(run) });
+    button.setAttribute("aria-pressed", together === (i === 1));
+    button.onclick = () => {
+      together = i === 1;
+      localStorage.setItem("dj-coach-together", i);
+      replay();
+      $("hands").children[i].focus();
+    };
+    return button;
+  }));
+  $("hands-text").textContent = together ? "Beide Hände arbeiten zusammen, wie im Club." : "Immer nur ein Regler, dazwischen hast du mindestens einen Takt Zeit.";
 }
 
 /* ---------- controls ---------- */
@@ -215,7 +249,11 @@ function setControl(key, value, time = performance.now()) {
   known.add(key);
   state[key] = value;
   engine?.apply(state);
-  mixer.show(state, playing());
+  if (run?.used.has(key)) {
+    if (key === "tempoA") engine.setMaster(pitch(value));
+    if (key === "tempoB" && run.b.parked === undefined) engine.setRate(rateOfB());
+  }
+  showMixer();
   if (!$("wissen").hidden) touchMap(key);
   if (run) run.log.push({ beat: engine.heardBeat(time), key, value });
   else if (exercise) {
@@ -224,12 +262,54 @@ function setControl(key, value, time = performance.now()) {
   }
 }
 
+const showMixer = () => mixer.show(state, playing(), run?.cues ?? exercise?.cues);
+const rateOfB = () => (exercise.ratio ?? 1) * (run.used.has("tempoB") ? pitch(state.tempoB) : 1);
+
 function press(key, time = performance.now()) {
   if (!$("wissen").hidden) touchMap(key);
   if (!exercise) return;
   if (key === "playA" && !run) begin();
-  if (key === "playB" && run) pressB(engine.heardBeat(time));
-  if (key === "fx") setControl("fx", state.fx ? 0 : 1, time);
+  if (key === "fx") return setControl("fx", state.fx ? 0 : 1, time);
+  if (!run) return;
+  const beat = engine.heardBeat(time);
+  const [, name, deck] = key.match(/^(\w+)([AB])$/) ?? [];
+  if ((exercise.startControls ?? ["playB"]).includes(key)) pressB(beat);
+  else if (key === "playB" && exercise.targets) flash("Hier startest du B mit Pad 2, nicht mit Play.");
+  else if (!run.used.has(key)) return;
+  else if (name === "loop") loop(deck, state[key] ? 0 : 4, beat, time);
+  else if (name === "half" && state[`loop${deck}`] > 0.25) loop(deck, state[`loop${deck}`] / 2, beat, time);
+  else if (name.startsWith("pad")) pressPad(deck, name.at(-1), beat, time);
+}
+
+// Everything on the beat, as with quantise switched on in rekordbox. The score
+// still uses the moment of the press.
+function loop(deck, length, beat, time) {
+  if (deck === "B" && run.b.parked !== undefined) return;
+  engine.loop(deck, Math.round(beat), length);
+  setControl(`loop${deck}`, length, time);
+}
+
+function pressPad(deck, number, beat, time) {
+  const cues = (run.cues[deck] ??= {});
+  if (exercise.pads === "set") {
+    if (cues[number] !== undefined) return;
+    cues[number] = Math.round(run.a.songAt(beat));
+    setControl(`cue${number}${deck}`, 1, time);
+  } else if (cues[number] !== undefined) {
+    engine.jump(deck, Math.round(beat), cues[number]);
+    setControl(`jump${deck}`, Number(number), time);
+  }
+}
+
+// Pads in BEAT LOOP mode: the same size again leaves the loop.
+function beatLoop(key, length, time) {
+  if (!$("wissen").hidden) touchMap(key);
+  if (run?.used.has(key)) loop(key.at(-1), state[key] === length ? 0 : length, engine.heardBeat(time), time);
+}
+
+function jog(key, ticks) {
+  if (!$("wissen").hidden) touchMap(key);
+  if (run?.used.has(key)) engine.nudge(ticks * BEATS_PER_TICK);
 }
 
 function pressB(beat) {
@@ -242,15 +322,14 @@ function pressB(beat) {
   run.starts.set(target, result);
   // Quantised like a DJ app: B always runs in time, the score uses the real press.
   const startBeat = Math.round(beat);
-  engine.startB(startBeat, bFrom);
-  run.b = { at: startBeat, from: bFrom };
+  run.b = engine.startB(startBeat, bFrom);
   if (repeats) run.stopB = startBeat + 8;
   if (afterStart) {
     const plan = afterStart(target);
     run.end = plan.endBeat;
     run.prompts = plan.prompts;
   }
-  mixer.show(state, playing());
+  showMixer();
   if (level < 3) flash(result.points >= 90 ? "Play war genau auf der Eins." : `Play: ${result.text}`);
 }
 
@@ -260,15 +339,20 @@ function flash(text) {
 
 /* ---------- exercise flow ---------- */
 
-const setupItems = () => exercise.setup.map((item) => ({
-  ...item, done: (!hardware || known.has(item.key)) && item.ok(state[item.key]),
-}));
+// A neutral control that was never reported cannot spoil the sound: the coach
+// plays it in the middle until it moves.
+const setupItems = () => checksFor(exercise).map((item) => {
+  const silent = provides(item.key) && !known.has(item.key) && !item.neutral;
+  return { ...item, silent, done: !silent && item.ok(state[item.key]) };
+});
 
 function openExercise() {
   $("title").textContent = exercise.name;
   $("detail").textContent = exercise.detail;
-  $("steps").replaceChildren(...(exercise.steps ?? planOf(exercise).map((goal) => `${goal.when}: ${goal.action}`))
-    .map((text) => make("li", { textContent: text })));
+  $("steps").replaceChildren(...(exercise.steps?.map((text) => make("li", { textContent: text }))
+    ?? planOf(exercise).map((goal) => make("li", {}, make("span", { className: "when", textContent: goal.when }),
+      make("span", { textContent: goal.action }), make("span", { className: "pace", textContent: paceOf(goal) })))));
+  $("steps").classList.toggle("plan", !exercise.steps);
   resetControls();
   pack = storedPack();
   if (pack === "songs") loadPair();
@@ -276,15 +360,13 @@ function openExercise() {
   renderIdle();
 }
 
-// Without a controller the coach moves the on-screen controls itself.
+// What no controller provides, the coach moves on screen itself.
 function resetControls() {
-  state.fx = 0;
-  if (!hardware) {
-    Object.assign(state, DEFAULTS);
-    for (const { key, preset } of exercise.setup) state[key] = preset;
-  }
+  Object.assign(state, SWITCHES, exercise.initial);
+  const start = { ...DEFAULTS, ...Object.fromEntries(exercise.setup.map(({ key, preset }) => [key, preset])) };
+  for (const [key, value] of Object.entries(start)) if (!provides(key)) state[key] = value;
   engine?.apply(state);
-  mixer.show(state, playing());
+  showMixer();
 }
 
 // Every control the exercise touches or checks.
@@ -296,10 +378,24 @@ const playing = () => ({ A: Boolean(run), B: run ? run.b.parked === undefined : 
 const idleView = (item) => ({
   beat: item.startBeat,
   state: item === exercise ? state : { ...DEFAULTS, ...Object.fromEntries(item.setup.map((s) => [s.key, s.preset])) },
-  b: { parked: item.bRunning ? item.startBeat : (item.bFrom ?? 0) },
+  a: { parked: item.startBeat },
+  b: { parked: item.bLoop?.start ?? (item.bRunning ? item.startBeat : (item.bFrom ?? 0)) },
+  cues: item.cues,
   goals: item === exercise && level === 3 ? [] : goalsOf(item),
   plain: item === exercise && level === 3,
 });
+
+// Hot cues that come with the exercise. In a short own song they move forward
+// until at least two blocks are left to play.
+function cuesFor({ cues = {} }) {
+  const result = structuredClone(cues);
+  if (!pair || pack !== "songs") return result;
+  for (const [deck, song] of [["A", pair.a], ["B", pair.b]]) {
+    const last = BLOCK * Math.floor((song.beats - pair.zero[deck] - 2 * BLOCK) / BLOCK);
+    for (const [number, beat] of Object.entries(result[deck] ?? {})) result[deck][number] = Math.max(0, Math.min(beat, last));
+  }
+  return result;
+}
 
 async function begin() {
   if (!engine) {
@@ -310,27 +406,38 @@ async function begin() {
   showingResult = false;
   resetControls();
   if (!setupItems().every((item) => item.done)) return renderIdle();
+  if (exercise.vary) exercise = { ...exercise, ...exercise.vary() }; // new tempo, new offsets
   if (pair && pack === "songs") engine.loadSongs(pair.decks);
   else engine.load(pack);
   engine.apply(state);
   // Without help and with an audible change ahead, A plays up to two more
   // blocks, so waiting for the change beats counting from the start.
-  const spare = pair && pack === "songs" && pair.clear && level === 3 ? Math.min(2, Math.floor(pair.zero.A / BLOCK)) : 0;
-  engine.startA(exercise.startBeat - BLOCK * Math.floor(Math.random() * (spare + 1)));
-  if (exercise.bRunning) engine.startB(exercise.startBeat, exercise.startBeat);
+  const spare = pair && pack === "songs" && pair.clear && level === 3 && !exercise.exact ? Math.min(2, Math.floor(pair.zero.A / BLOCK)) : 0;
+  const { startBeat, bRunning, bLoop, bFrom = 0, resync, kicks = [] } = exercise;
   run = {
     initial: { ...state },
     log: [],
     starts: new Map(),
+    used: new Set(usedControls(exercise)),
     prompts: exercise.prompts ?? [],
     end: exercise.endBeat,
     stopB: null,
     flash: null,
+    strays: new Map(), // controls that were off on the side
     listen: spare > 0, // several blocks may pass before the right one
-    b: exercise.bRunning ? { at: exercise.startBeat, from: exercise.startBeat } : { parked: exercise.bFrom ?? 0 },
+    cues: cuesFor(exercise),
+    // Moments at which the coach puts deck B back on the beat or out of step.
+    pushes: [
+      ...(resync ? Array.from({ length: Math.floor((resync[1] - resync[0]) / 16) + 1 }, (_, i) => [resync[0] + 16 * i, 0]) : []),
+      ...kicks,
+    ].sort((a, b) => a[0] - b[0]),
+    a: engine.startA(startBeat - BLOCK * Math.floor(Math.random() * (spare + 1))),
+    b: { parked: bFrom },
   };
+  if (run.used.has("tempoA")) engine.setMaster(pitch(state.tempoA));
+  if (bRunning) run.b = engine.startB(startBeat, bLoop?.start ?? startBeat, { rate: rateOfB(), loop: bLoop ?? null });
   renderIdle();
-  mixer.show(state, playing());
+  showMixer();
   $("stage").scrollIntoView({ block: "nearest" });
   requestAnimationFrame(tick);
 }
@@ -348,12 +455,22 @@ function tick() {
     engine.stop("B");
     run.stopB = null;
     run.b = { parked: exercise.bFrom ?? 0 };
-    mixer.show(state, playing());
+    showMixer();
   }
   if (beat >= run.end) return finish();
+  while (run.pushes.length && beat >= run.pushes[0][0]) {
+    const [, offset] = run.pushes.shift();
+    const now = engine.beat;
+    engine.jump("B", now, now + offset);
+  }
+  if (exercise.tracksPhase) {
+    state.phaseB = phase(run.b.songAt(beat), beat);
+    run.log.push({ beat, key: "phaseB", value: state.phaseB });
+  }
+  renderBpm();
   renderCount(beat);
   renderPrompt(beat);
-  waves.draw({ beat, state, b: run.b, goals: level < 3 ? openGoals() : [], plain: level === 3 });
+  waves.draw({ beat, state, a: run.a, b: run.b, cues: run.cues, goals: level < 3 ? openGoals() : [], plain: level === 3 });
   requestAnimationFrame(tick);
 }
 
@@ -372,7 +489,8 @@ function finish() {
   if (points > (best(exercise, level) ?? -1)) localStorage.setItem(bestKey(exercise, level), points);
 
   $("points").replaceChildren(make("strong", { textContent: points }), " von 100", meter(points));
-  $("notes").replaceChildren(...parts.flatMap((p) => p.texts).map((text) => make("li", { textContent: text })));
+  $("notes").replaceChildren(...parts.flatMap((p) => p.texts).map((text) => make("li", { textContent: text })),
+    ...(finished.strays.size ? [make("li", { textContent: `Unterwegs verstellt, das hat man gehört: ${[...finished.strays.values()].join(", ")}.` })] : []));
   $("tip").textContent = weakest.points < 90 ? weakest.tip
     : level < 3 ? `Sauber. Stell als Nächstes auf „${LEVELS[level].name}“.`
       : "Sauber, und das ganz ohne Hilfe.";
@@ -406,39 +524,49 @@ function drawChart({ initial, log }, { from, to, target, lines, ideal }) {
 
 function renderSetup() {
   if (run) return;
-  const items = setupItems();
-  const ready = !engine || !hardware || items.every((item) => item.done);
-  $("setup-box").hidden = !hardware || ready;
-  $("setup").replaceChildren(...items.map(({ text, done }) =>
-    make("li", { textContent: text, className: done ? "ok" : "" })));
-  mixer.highlight(hardware ? items.filter((item) => !item.done).map((item) => item.key) : []);
+  const open = engine && hardware ? setupItems().filter((item) => !item.done) : [];
+  const ready = !open.length;
+  $("setup-box").hidden = ready;
+  $("setup-why").textContent = open.some((item) => item.neutral)
+    ? "Manche Regler stehen noch von vorher verstellt. So würde es komisch klingen."
+    : "So müssen die Regler am Anfang stehen.";
+  $("setup").replaceChildren(...open.map(({ text, silent }) => make("li", { textContent: silent ? `${text} (kurz bewegen)` : text })));
+  mixer.highlight(open.map((item) => item.key));
+  mixer.aim(Object.fromEntries(open.map((item) => [item.key, item.preset])));
   $("main").disabled = !ready || Boolean(loading);
   $("main").textContent = loading ? "Lädt …" : !ready ? "Stell erst die Regler ein" : showingResult ? "Noch mal" : "Übung starten";
   if (showingResult) return;
   $("headline").textContent = ready ? "Bereit" : "Regler einstellen";
   $("hint").textContent = ready
     ? hardware ? "Drück Play auf Deck A oder klick auf „Übung starten“." : LEVELS[level - 1].text
-    : "Die markierten Regler im Mischpult stehen noch falsch. Reagiert einer nicht, beweg ihn kurz.";
+    : `Noch ${open.length === 1 ? "ein Regler" : `${open.length} Regler`}. Der gelbe Strich zeigt, wohin.`;
 }
 
 function renderIdle() {
   const running = Boolean(run);
+  renderBpm();
   renderPacks();
   renderLevels();
   $("count").classList.toggle("off", level === 3);
   $("then").textContent = "";
+  $("stage").classList.remove("off-key");
+  $("pace").hidden = true;
+  $("progress").style.setProperty("--done", 0);
+  markSteps(-1);
+  mixer.warn([]);
   $("main").dataset.icon = running ? "stop" : "play";
   $("stage").classList.remove("go");
   $("stage").classList.toggle("running", running);
+  $("guide").classList.toggle("running", running);
   $("live").hidden = showingResult;
   $("result").hidden = !showingResult;
   $("figure").hidden = !(showingResult && hasChart);
   $("waves").style.visibility = $("figure").hidden ? "" : "hidden";
   $("main").classList.toggle("quiet", running);
-  mixer.use(usedControls(exercise), { hardware, caps: exercise.caps });
+  mixer.use(usedControls(exercise), { provides, caps: exercise.caps });
   mixer.highlight([]);
   mixer.aim({});
-  mixer.show(state, playing());
+  showMixer();
   const score = best(exercise, level);
   $("best").textContent = running || score === null ? "" : `Bestwert ${score}`;
   const following = EXERCISES[EXERCISES.findIndex((item) => item.id === exercise.id) + 1];
@@ -457,6 +585,17 @@ function renderIdle() {
   $("bar").textContent = "8 Takte pro Block";
   waves.draw(idleView(exercise));
   renderSetup();
+}
+
+// Tempo of both decks. Where it has to be found by ear, B's stays hidden.
+function renderBpm() {
+  const own = pair && pack === "songs" ? pair.decks.A.bpm : BPM;
+  const a = run ? clock.bpm : own;
+  const b = exercise.ratio ? (run && level < 3 ? a * rateOfB() : null) : a;
+  for (const [id, bpm] of [["bpm-a", a], ["bpm-b", b]]) {
+    const text = bpm === null ? "?" : bpm.toFixed(1).replace(".", ",");
+    if ($(id).textContent !== text) $(id).textContent = text;
+  }
 }
 
 function renderCount(beat) {
@@ -486,6 +625,8 @@ const over = () => ({
 
 // One thing at a time: the headline is the step at hand, below it how to do it,
 // and one quiet line says what follows.
+const say = (goal) => goal.live?.(state) ?? goal.hint;
+
 function guide(beat) {
   const { now, next, later } = cue(stepsAhead(exercise, run.prompts, run.starts, beat), beat);
   // A slow move is settled two beats before the next step gets the headline.
@@ -495,7 +636,7 @@ function guide(beat) {
     return {
       go: true, goal: now,
       headline: `Jetzt: ${now.action}`,
-      hint: rest > 4 ? `${now.hint} Noch ${Math.ceil(rest / 4)} Takte.` : now.until ? `${now.hint} Noch ${Math.ceil(rest)}.` : now.hint,
+      hint: rest > 4 ? `${say(now)} Noch ${Math.ceil(rest / 4)} Takte.` : now.until ? `${say(now)} Noch ${Math.ceil(rest)}.` : now.hint,
       then: next ? `Danach ${wait(next, beat)}: ${next.action}` : "Danach bist du fertig.",
     };
   }
@@ -506,6 +647,23 @@ function guide(beat) {
   };
 }
 
+// Ticks off the list of steps while the exercise runs. -1 clears it.
+function markSteps(index) {
+  if (exercise.steps) return;
+  [...$("steps").children].forEach((item, i) => {
+    item.classList.toggle("done", i < index);
+    if (i === index) item.setAttribute("aria-current", "step");
+    else item.removeAttribute("aria-current");
+  });
+}
+
+function currentStep(goal, beat) {
+  const { targets = [] } = exercise;
+  const start = run.starts.size ? [...run.starts.keys()][0] : targets.find((target) => beat < target + 2) ?? targets.at(-1);
+  const plan = planOf(exercise, start);
+  return goal ? plan.findIndex((step) => step.beat === goal.beat && step.action === goal.action) : plan.length;
+}
+
 function renderPrompt(beat) {
   let view;
   if (level === 1) view = guide(beat);
@@ -513,15 +671,28 @@ function renderPrompt(beat) {
     const { now, next } = cue(stepsAhead(exercise, run.prompts, run.starts, beat), beat);
     const goal = now ?? next;
     view = goal
-      ? { headline: goal.action, hint: `${goal.when}. Zähl selbst mit.`, then: "" }
+      ? { goal, headline: goal.action, hint: goal.live ? goal.hint : `${goal.when}. Zähl selbst mit.`, then: "" }
       : { ...over() };
-  } else view = { headline: "Du bist dran", hint: run.listen ? "Warte, bis sich Song A hörbar verändert. Dort beginnt dein Block." : "Warte auf den nächsten neuen Block. Der Ablauf steht unten.", then: "" };
+  } else view = { headline: "Du bist dran", hint: exercise.exact ? "Hör genau hin. Der Ablauf steht unten." : run.listen ? "Warte, bis sich Song A hörbar verändert. Dort beginnt dein Block." : "Warte auf den nächsten neuen Block. Der Ablauf steht unten.", then: "" };
 
-  const near = view.go || (view.goal && view.goal.beat - beat <= 8);
-  $("stage").classList.toggle("go", Boolean(view.go));
-  mixer.highlight(level === 1 && near ? view.goal.controls : []);
-  mixer.aim(level === 1 && near ? ideal(view.goal, Math.max(beat, view.goal.beat)) : {});
-  if (run.flash && beat < run.flash.until) view.then = run.flash.text;
+  const { goal, go = false } = view;
+  const guided = level === 1 && goal;
+  $("stage").classList.toggle("go", go);
+  mixer.highlight(guided ? goal.controls : [], { now: go, focus: Boolean(guided) });
+  mixer.aim(guided && (go || goal.beat - beat <= 8) ? (goal.live ? goal.to : ideal(goal, Math.max(beat, goal.beat))) : {});
+  if (level < 3) markSteps(currentStep(goal, beat));
+  $("pace").hidden = !goal;
+  if (goal && $("pace").textContent !== paceOf(goal)) $("pace").textContent = paceOf(goal);
+  // How far a slow move should have come by now.
+  $("progress").style.setProperty("--done", go && goal.until ? Math.min(1, (beat - goal.beat) / (goal.until - goal.beat)) : 0);
+
+  const strays = straysOf(exercise, state);
+  for (const { key, text } of strays) run.strays.set(key, text.replace(/ (in die|ganz) .*/, ""));
+  mixer.warn(strays.map(({ key }) => key));
+  const flashing = run.flash && beat < run.flash.until;
+  $("stage").classList.toggle("off-key", strays.length > 0 && !flashing);
+  if (flashing) view.then = run.flash.text;
+  else if (strays.length) view.then = `Klingt gerade komisch: ${strays.map(({ text }) => text).join(", ")}.`;
   // Only touch the DOM on change, so the live region stays quiet.
   for (const [id, text] of [["headline", view.headline], ["hint", view.hint], ["then", view.then]]) {
     if ($(id).textContent !== text) $(id).textContent = text;
@@ -530,30 +701,42 @@ function renderPrompt(beat) {
 
 /* ---------- start-up ---------- */
 
-function onConnection(status) {
+function onConnection(now) {
   const was = hardware;
-  hardware = status === "connected";
-  if (was !== hardware) known.clear();
+  device = now;
+  hardware = device.status === "connected";
+  known.clear();
+  Object.assign(state, DEFAULTS);
   $("connection").classList.toggle("on", hardware);
   $("connect").hidden = true;
   $("map-hint").textContent = hardware
-    ? "Beweg etwas am FLX4, hier leuchtet es auf."
+    ? "Beweg etwas an deinem Controller, hier leuchtet es auf."
     : "Klick auf ein Teil, um zu sehen, was es macht.";
-  $("connection").textContent = {
-    connected: "DDJ-FLX4 verbunden",
-    missing: "Kein FLX4 gefunden, du übst mit Maus und Tastatur",
+  $("connection").replaceChildren({
+    connected: `${device.name} verbunden`,
+    unknown: make("a", { className: "link", href: "#/wissen/controller", textContent: `${device.name} einmal anlernen` }),
+    missing: "Kein Controller gefunden, du übst mit Maus und Tastatur",
     denied: "Kein MIDI-Zugriff. Erlaube ihn in Chrome links neben der Adresse",
     unsupported: "Dieser Browser liest keine Controller. Nimm Chrome",
-  }[status];
-  if (was && !hardware && run) cancel();
-  if (exercise && !run) renderIdle();
+  }[device.status]);
+  showDevice(device);
+  if (was && run) cancel();
+  if (exercise && !run) {
+    resetControls();
+    renderIdle();
+  }
 }
 
 let connecting = null;
 const connect = () => (connecting ??= connectController({
   onState: onConnection,
   onEvent: (event) =>
-    event.type === "button" ? press(event.key, event.time) : setControl(event.key, event.value, event.time),
+    ({
+      button: () => press(event.key, event.time),
+      control: () => setControl(event.key, event.value, event.time),
+      jog: () => jog(event.key, event.value),
+      beatloop: () => beatLoop(event.key, event.value, event.time),
+    })[event.type](),
 }));
 $("connect").onclick = connect;
 
@@ -577,7 +760,7 @@ function boot() {
 }
 
 $("main").onclick = () => (run ? cancel() : begin());
-$("connection").textContent = "Steck den FLX4 an und schließ rekordbox";
+$("connection").textContent = "Steck deinen Controller an und schließ rekordbox";
 
 let filterTimer = null;
 const lasting = (key, usual) => {
@@ -585,7 +768,21 @@ const lasting = (key, usual) => {
   return goal ? goal.until - goal.beat : usual;
 };
 const step = (key, amount) => () => setControl(key, Math.min(1, Math.max(0, state[key] + amount)));
+// One key serves both decks; the exercise decides which one is meant.
+const mine = (name) => ["A", "B"].map((d) => name + d).find((key) => run?.used.has(key));
+const forMine = (name, action) => () => mine(name) && action(mine(name));
+const HELD = ["w", "s", "r", "t", "n", "m"]; // these repeat while held down
 const KEYS = {
+  l: forMine("loop", press),
+  k: forMine("half", press),
+  u: forMine("pad1", press),
+  i: forMine("pad2", press),
+  o: forMine("pad3", press),
+  p: forMine("pad4", press),
+  r: forMine("tempo", (key) => step(key, -0.004)()),
+  t: forMine("tempo", (key) => step(key, 0.004)()),
+  n: forMine("jog", (key) => jog(key, -10)),
+  m: forMine("jog", (key) => jog(key, 10)),
   a: () => press("playA"),
   b: () => press("playB"),
   e: () => press("fx"),
@@ -620,7 +817,7 @@ addEventListener("keydown", (event) => {
   const action = KEYS[key];
   if (!action || (!run && key !== "a")) return;
   event.preventDefault();
-  if (event.repeat && !(key.startsWith("Arrow") || key === "w" || key === "s")) return;
+  if (event.repeat && !(key.startsWith("Arrow") || HELD.includes(key))) return;
   action();
 });
 addEventListener("keyup", (event) => {
@@ -629,6 +826,7 @@ addEventListener("keyup", (event) => {
 addEventListener("blur", () => clearInterval(filterTimer));
 
 setUpSongs();
+setUpLearning(connect);
 addEventListener("hashchange", route);
 route();
 

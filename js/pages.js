@@ -2,9 +2,12 @@
 // flow lives in app.js.
 import { ControllerMap } from "./controller-map.js";
 import { EXERCISES, PASS } from "./exercises.js";
-import { PARTS, PLAN, PROBLEMS, SONG, TERMS } from "./learn.js";
+import {
+  CUE_KINDS, CUE_PLAN, LOOP_RULES, LOOP_SIZES, MATCH_STEPS, PARTS, PLAN, PREPARE, PROBLEMS, SONG, TEMPO_RULES, TERMS,
+} from "./learn.js";
 import { bridge, PLAYLISTS } from "./playlists.js";
 import { leaveSongs, renderSongs } from "./song-page.js";
+import { tempoAdvice } from "./tempo-check.js";
 import { $, make, top } from "./util.js";
 
 const find = (id) => EXERCISES.find((item) => item.id === id);
@@ -66,20 +69,58 @@ function showPart(id, deck) {
     ...(part.exercise ? [make("p", {}, "Dazu passt: ", practise(part.exercise))] : []));
 }
 
-export function renderKnowledge() {
+const TOPICS = {
+  controller: "Controller", vorbereiten: "Songs vorbereiten", loops: "Loops", tempo: "Tempo", hilfe: "Probleme", begriffe: "Begriffe",
+};
+
+function tabs(root, base, entries, current) {
+  root.replaceChildren(...entries.map(([id, name]) => {
+    const link = make("a", { href: `#/${base}/${id}`, textContent: name });
+    if (id === current) link.setAttribute("aria-current", "page");
+    return link;
+  }));
+}
+
+const row = (cells) => make("tr", {}, ...cells.map((cell) => make("td", { className: typeof cell === "number" ? "number" : "" }, cell instanceof Node ? cell : String(cell))));
+const lines = (id, texts) => $(id).replaceChildren(...texts.map((text) => make("li", { textContent: text })));
+
+function checkTempo() {
+  const advice = tempoAdvice(Number($("tempo-now").value), Number($("tempo-next").value));
+  $("tempo-result").replaceChildren(...(advice ? [advice.text, " Dazu passt: ", practise(advice.exercise)] : ["Trag zwei Tempos zwischen 60 und 200 BPM ein."]));
+}
+
+export function renderKnowledge(id) {
+  const topic = id in TOPICS ? id : "controller";
+  tabs($("topics"), "wissen", Object.entries(TOPICS), topic);
+  for (const section of $("wissen").querySelectorAll("[data-topic]")) section.hidden = section.dataset.topic !== topic;
+  fillKnowledge();
+}
+
+function fillKnowledge() {
   if (map) return;
+  $("cue-plan").replaceChildren(...CUE_PLAN.map(row));
+  $("cue-kinds").replaceChildren(...CUE_KINDS.map(row));
+  $("loop-sizes").replaceChildren(...LOOP_SIZES.map(([size, sound, use, exercise]) => row([size, sound, use, practise(exercise)])));
+  lines("prepare", PREPARE);
+  lines("loop-rules", LOOP_RULES);
+  lines("match-steps", MATCH_STEPS);
+  lines("tempo-rules", TEMPO_RULES);
+  $("tempo-check").oninput = checkTempo;
+  $("tempo-check").onsubmit = (event) => event.preventDefault();
+  checkTempo();
   map = new ControllerMap($("map"), showPart);
   map.select("low", "A");
 
   const total = SONG.reduce((sum, item) => sum + item.bars, 0);
-  $("song").replaceChildren(...SONG.map(({ name, bars, level, text }) => {
+  $("song").replaceChildren(...SONG.map(({ name, bars, level, text, cue }) => {
     const bar = make("div", { className: "bars" });
     for (let i = 0; i < bars; i++) {
       const line = make("i");
       line.style.height = `${level * (72 + ((i * 37) % 29))}%`;
       bar.append(line);
     }
-    const item = make("li", { className: /tro$/.test(name) ? "mix" : "" }, bar, make("strong", { textContent: name }),
+    const item = make("li", { className: /tro$/.test(name) ? "mix" : "" }, bar,
+      make("strong", {}, ...(cue ? [make("b", { className: "cue", textContent: cue, title: `Hot Cue ${cue}` })] : []), name),
       make("span", { textContent: text }));
     item.style.flexGrow = bars / total;
     return item;
@@ -110,11 +151,7 @@ export function renderMusic(id) {
   const list = [own, ...PLAYLISTS].find((item) => item.id === id) ?? own;
   $("own").hidden = list !== own;
   $("playlist").hidden = list === own;
-  $("lists").replaceChildren(...[own, ...PLAYLISTS].map((item) => {
-    const link = make("a", { href: `#/musik/${item.id}`, textContent: item.menu });
-    if (item === list) link.setAttribute("aria-current", "page");
-    return link;
-  }));
+  tabs($("lists"), "musik", [own, ...PLAYLISTS].map((item) => [item.id, item.menu]), list.id);
   leaveSongs();
   if (list === own) {
     renderSongs();

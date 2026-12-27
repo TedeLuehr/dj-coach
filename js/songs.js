@@ -42,7 +42,7 @@ export function suggestions(a, b) {
 // border (beat 32) lands on `out`. Long transitions begin with B's intro, quick
 // ones where B has full power.
 export function origins(item, b, out) {
-  const long = item.afterStart || item.repeats;
+  const long = item.afterStart || item.repeats || item.bIntro;
   const entry = long ? 0 : b.entry;
   return { A: out - BLOCK, B: Math.max(0, entry - (item.bRunning ? BLOCK : (item.bFrom ?? 0))) };
 }

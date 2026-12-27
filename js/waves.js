@@ -55,8 +55,8 @@ export class Waves {
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
 
-  // view: { beat, state, b, goals }. `b` is { at, from } once deck B runs
-  // (its beat `from` lies on deck A's beat `at`), or { parked } before.
+  // view: { beat, state, a, b, goals, cues }. `a` and `b` are transports, or
+  // { parked } while the deck waits. `cues` holds the hot cues per deck.
   // `plain` leaves out everything that gives the block border away.
   draw(view = this.view) {
     this.view = view;
@@ -94,9 +94,14 @@ export class Waves {
     }
 
     if (this.peaks) {
-      const offset = view.b.parked === undefined ? view.b.from - view.b.at : view.b.parked - view.beat;
-      this.lane("A", FLAGS + lane / 2, lane / 2 - 7, width, scale, firstBeat, head, view.state);
-      this.lane("B", FLAGS + lane * 1.5, lane / 2 - 7, width, scale, firstBeat + offset, head, view.state);
+      for (const [deck, transport, middle] of [["A", view.a, lane / 2], ["B", view.b, lane * 1.5]]) {
+        const parked = transport.parked !== undefined;
+        const songAt = parked ? (beat) => transport.parked + beat - view.beat : (beat) => transport.songAt(beat);
+        this.lane(deck, FLAGS + middle, lane / 2 - 7, width, scale, songAt, (x) => firstBeat + x / scale, head, view.state);
+        const top = FLAGS + middle - lane / 2 + 1;
+        const segments = parked ? [{ at: view.beat, from: transport.parked, rate: 1 }] : transport.segments;
+        this.marks(deck, segments, view.cues?.[deck] ?? {}, top, lane, toX, lastBeat, parked);
+      }
     }
     ctx.fillStyle = colour("panel");
     ctx.fillRect(0, FLAGS + lane - 1, width, 2);
@@ -117,11 +122,44 @@ export class Waves {
     ctx.fillRect(head - 1, FLAGS - 4, 2, height);
   }
 
-  lane(deck, middle, half, width, scale, from, head, state) {
+  // Loops as a bracket with a tick per repetition, hot cues as numbered flags.
+  marks(deck, segments, cues, top, lane, toX, lastBeat, parked) {
+    const { ctx, colour } = this;
+    segments.forEach(({ at, from, rate, loop }, i) => {
+      const end = segments[i + 1]?.at ?? lastBeat + 1;
+      if (toX(end) < 0 || at > lastBeat) return;
+      if (loop) {
+        ctx.fillStyle = colour("text");
+        ctx.fillRect(toX(at), top, toX(end) - toX(at), 2);
+        const first = at - (from - loop.start) / rate;
+        const skipped = Math.max(0, Math.ceil((at - first) / loop.length));
+        for (let beat = first + skipped * loop.length; beat < end && beat <= lastBeat; beat += loop.length) {
+          ctx.fillRect(Math.round(toX(beat)), top, 1, lane - 2);
+        }
+      }
+      for (const [number, song] of Object.entries(cues)) {
+        const beat = at + (song - from) / rate;
+        if ((!parked && beat < at) || beat >= end || (loop && song >= loop.start + loop.length)) continue;
+        const x = Math.round(toX(beat));
+        ctx.fillStyle = colour(`${deck}-light`);
+        ctx.fillRect(x, top, 2, lane - 2);
+        ctx.fillRect(x, top + lane - 18, 16, 16);
+        ctx.fillStyle = colour("well");
+        ctx.fillText(number, x + 5, top + lane - 9);
+      }
+    });
+  }
+
+  lane(deck, middle, half, width, scale, songAt, beatAt, head, state) {
     const { ctx, colour } = this;
     const { low, high, start } = this.peaks[deck];
     const gain = audible(state, deck);
     const step = 2;
+    const bins = []; // first and last peak bin of every column
+    for (let x = 0; x < width; x += step) {
+      const from = (songAt(beatAt(x)) - start) * PER_BEAT;
+      bins.push(Math.floor(from), Math.max(Math.floor(from) + 1, Math.floor(from + (step / scale) * PER_BEAT)));
+    }
     const layers = [
       { band: high, gain: 1, size: 0.62, fill: colour(`${deck}-ghost`) },
       { band: low, gain: 1, size: 1, fill: colour(`${deck}-ghost`) },
@@ -135,8 +173,8 @@ export class Waves {
         ctx.globalAlpha = past ? 0.45 : 1;
         ctx.beginPath();
         for (let x = past ? 0 : head - (head % step); x < (past ? head - (head % step) : width); x += step) {
-          const a = Math.floor((from - start + x / scale) * PER_BEAT);
-          const b = Math.max(a + 1, Math.floor((from - start + (x + step) / scale) * PER_BEAT));
+          const a = bins[x];
+          const b = bins[x + 1];
           let peak = 0;
           for (let i = Math.max(0, a); i < b && i < layer.band.length; i++) peak = Math.max(peak, layer.band[i]);
           const tall = peak * layer.gain * layer.size * half;

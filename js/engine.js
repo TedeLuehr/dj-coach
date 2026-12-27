@@ -1,5 +1,8 @@
 // Two-deck player with a small mixer, driven by normalised 0..1 controls.
 import { BPM, clock, renderTrack } from "./tracks.js";
+import { Transport } from "./transport.js";
+
+const FADE = 0.003; // seconds
 
 export class Engine {
   constructor() {
@@ -29,7 +32,8 @@ export class Engine {
     const { delay } = this;
     this.decks.A.cross.connect(this.echoSend).connect(delay).connect(this.master);
     delay.connect(this.echoFeedback).connect(delay);
-    this.aStart = null; // context time at which deck A's beat 0 lies
+    this.base = BPM; // tempo of deck A with its tempo fader in the middle
+    this.anchor = null; // { time, beat }: a context time and its timeline beat
   }
 
   get spb() {
@@ -45,7 +49,8 @@ export class Engine {
   // the deck's beat 0 lies. Deck B is sped up or slowed down to deck A's tempo.
   loadSongs({ A, B }) {
     this.pack = null;
-    this.setTempo(A.bpm);
+    this.base = A.bpm;
+    this.setTempo(this.base);
     Object.assign(this.decks.A, A);
     Object.assign(this.decks.B, B);
   }
@@ -54,7 +59,8 @@ export class Engine {
   load(pack) {
     if (this.pack === pack) return;
     this.pack = pack;
-    this.setTempo(BPM);
+    this.base = BPM;
+    this.setTempo(this.base);
     for (const name of ["A", "B"]) {
       const samples = renderTrack(name, this.ctx.sampleRate, pack);
       const buffer = this.ctx.createBuffer(1, samples.length, this.ctx.sampleRate);
@@ -85,41 +91,127 @@ export class Engine {
     set(this.echoSend.gain, state.fx ? 0.8 : 0);
   }
 
-  // Plays a deck so that its `beat` sounds at context time `when`.
-  playAt(name, when, beat) {
-    this.stop(name);
+  get beat() { // timeline beat being computed right now, ahead of what is heard
+    return this.anchor.beat + (this.ctx.currentTime - this.anchor.time) / this.spb;
+  }
+
+  timeOf(beat) {
+    return this.anchor.time + (beat - this.anchor.beat) * this.spb;
+  }
+
+  // Lets the sound follow the deck's transport from `beat` on. Both sources get
+  // a tiny fade, so an unchanged position passes over without a click.
+  follow(name, beat) {
     const deck = this.decks[name];
-    const now = this.ctx.currentTime + 0.005;
-    const rate = clock.bpm / deck.bpm;
-    let offset = deck.zero + (beat * 60) / deck.bpm;
+    const at = Math.max(beat, this.beat + 0.02);
+    const when = this.timeOf(at);
+    this.release(deck, when);
+    const { loop, rate } = deck.track.segment(at);
+    const speed = (clock.bpm / deck.bpm) * rate;
+    const toSeconds = (song) => deck.zero + (song * 60) / deck.bpm;
+    let offset = toSeconds(deck.track.songAt(at));
     let start = when;
     if (offset < 0) { // the song itself begins a little later
-      start -= offset / rate;
+      start -= offset / speed;
       offset = 0;
     }
-    const late = Math.max(0, now - start);
-    deck.source = new AudioBufferSourceNode(this.ctx, { buffer: deck.buffer, playbackRate: rate });
-    deck.source.connect(deck.low);
-    deck.source.start(Math.max(start, now), offset + late * rate);
+    const source = new AudioBufferSourceNode(this.ctx, { buffer: deck.buffer, playbackRate: speed });
+    if (loop) {
+      source.loop = true;
+      source.loopStart = Math.max(0, toSeconds(loop.start));
+      source.loopEnd = toSeconds(loop.start + loop.length);
+    }
+    const fade = new GainNode(this.ctx, { gain: 0 });
+    fade.gain.setValueAtTime(0, start);
+    fade.gain.linearRampToValueAtTime(1, start + FADE);
+    source.connect(fade).connect(deck.low);
+    source.start(start, offset);
+    deck.source = source;
+    deck.fade = fade;
+    deck.rate = deck.track.segments.at(-1).rate;
+    deck.startsAt = start;
+  }
+
+  release(deck, when) {
+    const { source, fade } = deck;
+    if (!source) return;
+    if (when <= deck.startsAt) source.disconnect(); // was planned, never heard
+    else {
+      fade.gain.setValueAtTime(1, Math.max(when, deck.startsAt + FADE));
+      fade.gain.linearRampToValueAtTime(0, Math.max(when, deck.startsAt + FADE) + FADE);
+    }
+    source.stop(Math.max(when, deck.startsAt) + 3 * FADE);
+    source.onended = () => fade.disconnect();
+    deck.source = null;
   }
 
   startA(fromBeat) {
-    const when = this.ctx.currentTime + 0.1;
-    this.aStart = when - fromBeat * this.spb;
+    this.setTempo(this.base);
+    this.anchor = { time: this.ctx.currentTime + 0.1, beat: fromBeat };
     this.echoFeedback.gain.setValueAtTime(0.62, this.ctx.currentTime);
-    this.playAt("A", when, fromBeat);
+    this.decks.A.track = new Transport(fromBeat, fromBeat);
+    this.follow("A", fromBeat);
+    return this.decks.A.track;
   }
 
-  // Starts B so its beat `bBeat` falls exactly on beat `aBeat` of deck A.
-  startB(aBeat, bBeat = 0) {
-    this.playAt("B", this.aStart + aBeat * this.spb, bBeat);
+  // Starts B so its beat `bBeat` falls exactly on timeline beat `beat`.
+  startB(beat, bBeat = 0, { rate = 1, loop = null } = {}) {
+    this.decks.B.track = new Transport(beat, bBeat, rate, loop);
+    this.follow("B", beat);
+    return this.decks.B.track;
+  }
+
+  loop(name, beat, length) {
+    this.decks[name].track.loop(beat, length);
+    this.follow(name, beat);
+  }
+
+  // Jumps so that song beat `song` sounds on timeline beat `beat`.
+  jump(name, beat, song) {
+    this.decks[name].track.change(beat, { from: song, loop: null, rate: this.decks[name].rate });
+    this.follow(name, beat);
+  }
+
+  // Tempo of deck B relative to deck A, without restarting the sound.
+  setRate(rate) {
+    const deck = this.decks.B;
+    deck.rate = rate;
+    deck.track.change(this.beat, { rate });
+    deck.source.playbackRate.cancelScheduledValues(0);
+    deck.source.playbackRate.setValueAtTime((clock.bpm / deck.bpm) * rate, this.ctx.currentTime);
+  }
+
+  // Pushes deck B by `beats`, like a hand on the jog wheel: it runs a bit
+  // faster or slower for a moment. Pushes that are still under way add up.
+  nudge(beats) {
+    const deck = this.decks.B;
+    const { track } = deck;
+    const now = this.beat;
+    const base = deck.rate;
+    const planned = track.segments.at(-1);
+    const left = planned.at > now ? (planned.at - now) * (track.segment(now).rate - base) : 0;
+    const shift = left + beats;
+    const length = Math.max(0.25, Math.abs(shift) / 0.5);
+    const rate = base + shift / length;
+    track.change(now, { rate });
+    track.segments.push({ at: now + length, from: track.songAt(now + length), rate: base, loop: null });
+    const param = deck.source.playbackRate;
+    const speed = clock.bpm / deck.bpm;
+    param.cancelScheduledValues(0);
+    param.setValueAtTime(speed * rate, this.ctx.currentTime);
+    param.setValueAtTime(speed * base, this.timeOf(now + length));
+  }
+
+  // Changes the tempo of deck A and with it the timeline.
+  setMaster(factor) {
+    this.anchor = { beat: this.beat, time: this.ctx.currentTime };
+    this.setTempo(this.base * factor);
+    const { source, bpm } = this.decks.A;
+    source.playbackRate.setValueAtTime(clock.bpm / bpm, this.ctx.currentTime);
   }
 
   stop(name) {
-    const deck = this.decks[name];
-    deck.source?.stop();
-    deck.source?.disconnect();
-    deck.source = null;
+    this.release(this.decks[name], this.ctx.currentTime);
   }
 
   stopAll() {
@@ -127,14 +219,14 @@ export class Engine {
     this.stop("B");
     this.echoFeedback.gain.setValueAtTime(0, this.ctx.currentTime);
     this.echoSend.gain.setTargetAtTime(0, this.ctx.currentTime, 0.008);
-    this.aStart = null;
+    this.anchor = null;
   }
 
-  // Beat of deck A that was audible at `time` (performance clock). Correcting
+  // Timeline beat that was audible at `time` (performance clock). Correcting
   // for output latency keeps the score fair to what the player heard.
   heardBeat(time = performance.now()) {
     const elapsed = (time - performance.now()) / 1000;
     const latency = this.ctx.outputLatency || this.ctx.baseLatency || 0;
-    return (this.ctx.currentTime + elapsed - latency - this.aStart) / this.spb;
+    return this.anchor.beat + (this.ctx.currentTime + elapsed - latency - this.anchor.time) / this.spb;
   }
 }

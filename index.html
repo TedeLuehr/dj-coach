@@ -31,7 +31,8 @@
         <div id="say">
           <h1 id="title"></h1>
           <p id="headline" aria-live="polite"></p>
-          <p id="hint"></p>
+          <div id="progress" aria-hidden="true"></div>
+          <p><b id="pace" hidden></b><span id="hint"></span></p>
           <p id="then"></p>
         </div>
         <div id="count" aria-hidden="true">
@@ -52,6 +53,7 @@
 
     <div id="decks" class="decks">
       <div class="labels" aria-hidden="true"><span class="deck-A">A</span><span class="deck-B">B</span></div>
+      <dl class="tempi"><div><dt>BPM Deck A</dt><dd id="bpm-a"></dd></div><div><dt>BPM Deck B</dt><dd id="bpm-b"></dd></div></dl>
       <canvas id="waves" role="img" aria-label="Wellenformen von Deck A und Deck B"></canvas>
       <figure id="figure" hidden>
         <svg id="chart" viewBox="0 0 800 150" preserveAspectRatio="none" role="img" aria-label="Verlauf deiner Regler"></svg>
@@ -62,11 +64,16 @@
     <div id="below">
       <div id="mixer" role="group" aria-label="Mischpult"></div>
       <div id="guide">
-        <div id="setup-box"><h2>Vor dem Start</h2><ul id="setup"></ul></div>
+        <div id="setup-box"><h2>Vor dem Start</h2><p id="setup-why"></p><ul id="setup"></ul></div>
         <h2 id="levels-name">Schwierigkeit</h2>
         <div id="levels" class="switch" role="group" aria-labelledby="levels-name"></div>
         <p id="level-text"></p>
-        <h2>So geht’s</h2>
+        <div id="hands-box">
+          <h2 id="hands-name">Zwei Griffe</h2>
+          <div id="hands" class="switch" role="group" aria-labelledby="hands-name"></div>
+          <p id="hands-text"></p>
+        </div>
+        <h2 id="steps-name">So geht’s</h2>
         <p id="detail"></p>
         <ol id="steps"></ol>
         <h2 id="packs-name">Musik</h2>
@@ -95,36 +102,92 @@
   </section>
 
   <section id="plan" hidden>
-    <h1>Lernplan für vier Wochen</h1>
+    <h1>Lernplan für sieben Wochen</h1>
     <p class="lead" id="plan-sum"></p>
     <div id="weeks"></div>
   </section>
 
   <section id="wissen" hidden>
-    <h1>Der DDJ-FLX4</h1>
-    <div class="lead-row">
-      <p class="lead" id="map-hint">Klick auf ein Teil, um zu sehen, was es macht.</p>
-      <button id="connect" class="button second" type="button">FLX4 verbinden</button>
+    <div id="topics" class="tabs" role="group" aria-label="Thema wählen"></div>
+
+    <div data-topic="controller">
+      <h1>Der DDJ-FLX4</h1>
+      <div class="lead-row">
+        <p class="lead" id="map-hint">Klick auf ein Teil, um zu sehen, was es macht.</p>
+        <button id="connect" class="button second" type="button">Controller verbinden</button>
+      </div>
+      <div class="map-box"><div id="map"></div><div id="part" aria-live="polite"></div></div>
+      <h2>Anderer Controller</h2>
+      <div id="learn-idle">
+        <p id="learn-about" class="lead" role="status"></p>
+        <div class="row"><button id="learn-start" class="button second" type="button"></button><button id="learn-forget" class="button second" type="button" hidden></button></div>
+      </div>
+      <div id="learn-box" tabindex="-1" role="group" aria-label="Controller anlernen" hidden>
+        <p id="learn-count"></p>
+        <div aria-live="polite"><h3 id="learn-name"></h3><p id="learn-how"></p><p id="learn-note"></p></div>
+        <div class="row">
+          <button id="learn-save" class="button" type="button">Speichern</button>
+          <button id="learn-skip" class="button second" type="button">Überspringen</button>
+          <button id="learn-back" class="button second" type="button">Zurück</button>
+          <button id="learn-stop" class="button second" type="button">Abbrechen</button>
+        </div>
+      </div>
     </div>
-    <div class="map-box"><div id="map"></div><div id="part" aria-live="polite"></div></div>
 
-    <h2>So ist ein Clubsong gebaut</h2>
-    <p class="lead">Gemischt wird dort, wo fast nur Drums laufen, also in Intro und Outro.</p>
-    <ol id="song"></ol>
-
-    <h2>Probleme und Lösungen</h2>
-    <div id="problems"></div>
-
-    <div class="terms-head">
-      <h2>Begriffe</h2>
-      <input id="term-search" type="search" placeholder="Begriff suchen" aria-label="Begriff suchen">
+    <div data-topic="vorbereiten">
+      <h1>Songs vorbereiten</h1>
+      <p class="lead">Das machst du einmal in rekordbox, in Ruhe und mit Kopfhörer. Pro Song dauert es drei Minuten, und beim Auflegen musst du nichts mehr suchen.</p>
+      <h2>So ist ein Clubsong gebaut</h2>
+      <p class="lead">Gemischt wird dort, wo fast nur Drums laufen, also in Intro und Outro. Die Zahlen zeigen, welcher Hot Cue wohin gehört.</p>
+      <ol id="song"></ol>
+      <h2>Vier Hot Cues für jeden Song</h2>
+      <p class="lead">Wichtig ist nicht, welche Stelle auf welchem Pad liegt, sondern dass es bei allen Songs gleich ist.</p>
+      <table class="info"><thead><tr><th class="number">Pad</th><th>Stelle</th><th>Wofür du sie brauchst</th></tr></thead><tbody id="cue-plan"></tbody></table>
+      <h2>Hot Cue, Memory Cue oder Loop?</h2>
+      <table class="info"><thead><tr><th>Was</th><th>Was es macht</th><th>Nimm es für</th></tr></thead><tbody id="cue-kinds"></tbody></table>
+      <h2>Checkliste pro Song</h2>
+      <ol id="prepare" class="steps"></ol>
     </div>
-    <dl id="terms"></dl>
-    <p id="no-terms" hidden>Kein Begriff gefunden.</p>
+
+    <div data-topic="loops">
+      <h1>Loops</h1>
+      <p class="lead">Ein Loop wiederholt ein Stück, bis du ihn ausschaltest. Die Länge entscheidet, wofür er gut ist.</p>
+      <table class="info"><thead><tr><th class="number">Schläge</th><th>Klingt wie</th><th>Nimm ihn für</th><th>Üben</th></tr></thead><tbody id="loop-sizes"></tbody></table>
+      <h2>Damit Loops nicht nerven</h2>
+      <ul id="loop-rules" class="steps"></ul>
+    </div>
+
+    <div data-topic="tempo">
+      <h1>Tempo</h1>
+      <p class="lead">Trag das Tempo beider Songs ein. Der Coach sagt dir, ob sie zusammenpassen und was du am Regler machst.</p>
+      <form id="tempo-check">
+        <label>Es läuft <input id="tempo-now" type="number" inputmode="decimal" min="60" max="200" step="0.1" value="124"> BPM</label>
+        <label>Danach kommt <input id="tempo-next" type="number" inputmode="decimal" min="60" max="200" step="0.1" value="128"> BPM</label>
+        <output id="tempo-result" for="tempo-now tempo-next"></output>
+      </form>
+      <h2>Ohne Sync auf ein Tempo kommen</h2>
+      <ol id="match-steps" class="steps"></ol>
+      <h2>Tempo in einem Set</h2>
+      <ul id="tempo-rules" class="steps"></ul>
+    </div>
+
+    <div data-topic="hilfe">
+      <h1>Probleme und Lösungen</h1>
+      <div id="problems"></div>
+    </div>
+
+    <div data-topic="begriffe">
+      <div class="terms-head">
+        <h1>Begriffe</h1>
+        <input id="term-search" type="search" placeholder="Begriff suchen" aria-label="Begriff suchen">
+      </div>
+      <dl id="terms"></dl>
+      <p id="no-terms" hidden>Kein Begriff gefunden.</p>
+    </div>
   </section>
 
   <section id="musik" hidden>
-    <div id="lists" role="group" aria-label="Playlist wählen"></div>
+    <div id="lists" class="tabs" role="group" aria-label="Playlist wählen"></div>
     <div id="own">
       <div class="list-head" id="drop">
         <div><h1>Eigene Songs</h1><p class="lead">Zieh MP3, M4A oder WAV hierher. Der Coach sucht Tempo, Blöcke und gute Stellen für einen Übergang. Die Songs bleiben auf diesem Rechner.</p></div>
