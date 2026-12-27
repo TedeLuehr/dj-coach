@@ -5,7 +5,7 @@ import { BPM } from "./tracks.js";
 
 const PER_BEAT = 24; // peak bins per beat
 const PLAYHEAD = 0.28; // share of the width that lies in the past
-const FLAGS = 30; // height of the lane that carries the goal labels
+const FLAGS = 26; // height of the lane that carries the goal labels
 
 // Splits a track into bass and everything above it, as peaks per bin (0..1).
 export function bandPeaks(samples, rate) {
@@ -77,7 +77,7 @@ export class Waves {
     const firstBeat = view.beat - head / scale;
     const lastBeat = view.beat + (width - head) / scale;
 
-    ctx.font = "600 13px Barlow, sans-serif";
+    ctx.font = "600 12px Archivo, sans-serif";
     ctx.textBaseline = "middle";
     for (let beat = Math.ceil(firstBeat); beat <= lastBeat; beat++) {
       if (beat < 0 || beat % 4) continue;
@@ -104,9 +104,9 @@ export class Waves {
       ctx.fillStyle = colour("now");
       ctx.fillRect(x, 0, 2, height);
       const text = goal.action;
-      ctx.fillRect(x, 0, ctx.measureText(text).width + 16, FLAGS - 6);
+      ctx.fillRect(x, 0, ctx.measureText(text).width + 16, FLAGS - 4);
       ctx.fillStyle = colour("on-now");
-      ctx.fillText(text, x + 8, (FLAGS - 6) / 2 + 1);
+      ctx.fillText(text, x + 8, (FLAGS - 4) / 2 + 1);
     }
     ctx.fillStyle = colour("text");
     ctx.fillRect(head - 1, FLAGS - 4, 2, height);

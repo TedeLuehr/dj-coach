@@ -1,18 +1,12 @@
 import { Engine } from "./engine.js";
-import { EXERCISES, GROUPS, PASS } from "./exercises.js";
+import { EXERCISES, facts, GROUPS, PASS } from "./exercises.js";
 import { connectController } from "./midi.js";
 import { Mixer } from "./mixer.js";
-import { PLAYLISTS } from "./playlists.js";
+import { renderKnowledge, renderMusic, renderPlan, touchMap } from "./pages.js";
 import { BLOCK, nearest, scoreStart, segments } from "./scoring.js";
-import { BPM, renderTrack } from "./tracks.js";
+import { BPM, PACKS, renderTrack } from "./tracks.js";
+import { $, best, bestKey, make } from "./util.js";
 import { bandPeaks, Waves } from "./waves.js";
-
-const $ = (id) => document.getElementById(id);
-const make = (tag, props = {}, ...children) => {
-  const element = Object.assign(document.createElement(tag), props);
-  element.append(...children);
-  return element;
-};
 
 const DEFAULTS = {
   volA: 1, volB: 1, lowA: 0.5, lowB: 0.5, midA: 0.5, midB: 0.5, highA: 0.5, highB: 0.5,
@@ -35,89 +29,117 @@ const mixer = new Mixer($("mixer"), {
 const waves = new Waves($("waves"));
 const preview = new Waves($("preview"));
 
-const bestKey = (item) => `dj-coach-best-${item.id}`;
-const best = (item) => {
-  const stored = localStorage.getItem(bestKey(item));
-  return stored === null ? null : Number(stored);
-};
-
 /* ---------- navigation ---------- */
 
-const NAV = [
-  { view: "home", href: "#/", name: "Übungen" },
-  ...PLAYLISTS.map(({ id, menu }) => ({ view: id, href: `#/playlists/${id}`, name: menu })),
-];
-$("nav").append(...NAV.map(({ href, name }) => make("a", { href, textContent: name })));
+const TITLES = { home: "Üben", exercise: "Üben", plan: "Lernplan", wissen: "Wissen", musik: "Musik" };
 
 function route() {
   if (run) cancel();
   const [, page, id] = location.hash.split("/");
   exercise = page === "uebung" ? (EXERCISES.find((item) => item.id === id) ?? null) : null;
-  const list = page === "playlists" ? (PLAYLISTS.find((item) => item.id === id) ?? PLAYLISTS[0]) : null;
+  const view = exercise ? "exercise" : page in TITLES ? page : "home";
   showingResult = false;
-  $("exercise").hidden = !exercise;
-  $("playlist").hidden = !list;
-  $("home").hidden = Boolean(exercise || list);
-  const current = list?.id ?? "home";
-  [...$("nav").children].forEach((link, i) => {
-    if (NAV[i].view === current) link.setAttribute("aria-current", "page");
+  for (const name of Object.keys(TITLES)) $(name).hidden = name !== view;
+  for (const link of $("nav").children) {
+    if (link.dataset.view === (exercise ? "home" : view)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
-  });
-  document.title = `${exercise?.name ?? list?.name ?? "Übungen"} – DJ-Coach`;
-  if (exercise) openExercise();
-  else if (list) renderPlaylist(list);
-  else renderHome();
+  }
+  let title = exercise?.name ?? TITLES[view];
+  if (view === "exercise") openExercise();
+  if (view === "home") renderHome();
+  if (view === "plan") renderPlan();
+  if (view === "wissen") renderKnowledge();
+  if (view === "musik") title = renderMusic(id).name;
+  document.title = `${title} – DJ-Coach`;
   scrollTo(0, 0);
 }
 
-// Small picture of a transition: A on top, B below, both by loudness.
+// Miniature of the transition: A on top, B below, by loudness.
 function shapeOf({ shape }) {
   const area = (points, sign) => {
-    const at = ([x, y]) => `${(x * 160).toFixed(1)} ${(20 + sign * (1 + y * 17)).toFixed(1)}`;
-    const edge = (x) => `${(x * 160).toFixed(1)} ${20 + sign}`;
-    return `M${edge(points[0][0])}L${points.map(at).join("L")}L${edge(points.at(-1)[0])}Z`;
+    const at = ([x, y]) => `${(x * 160).toFixed(1)} ${(18 + sign * (1 + y * 15)).toFixed(1)}`;
+    return `M${(points[0][0] * 160).toFixed(1)} ${18 + sign}L${points.map(at).join("L")}L${(points.at(-1)[0] * 160).toFixed(1)} ${18 + sign}Z`;
   };
   const box = make("span", { className: "shape" });
-  box.innerHTML = `<svg viewBox="0 0 160 40" preserveAspectRatio="none" aria-hidden="true">
+  box.innerHTML = `<svg viewBox="0 0 160 36" preserveAspectRatio="none" aria-hidden="true">
     <path class="a" d="${area(shape.a, -1)}"/><path class="b" d="${area(shape.b, 1)}"/></svg>`;
   return box;
 }
 
+let group = null; // library filter, null shows every level
+
 function renderHome() {
-  const next = EXERCISES.find((item) => (best(item) ?? 0) < PASS) ?? EXERCISES.find((item) => item.id === "full");
+  const isPassed = (item) => (best(item) ?? 0) >= PASS;
+  const next = EXERCISES.find((item) => !isPassed(item)) ?? EXERCISES.at(-1);
   $("next").href = `#/uebung/${next.id}`;
   $("next-name").textContent = next.name;
-  $("next-short").textContent = `${next.short}.`;
+  $("next-short").textContent = next.detail;
   preview.draw(idleView(next));
-  $("groups").replaceChildren(...GROUPS.map((name, index) =>
-    make("section", { className: "group" }, make("h2", { textContent: name }),
-      ...EXERCISES.filter((item) => item.group === index).map((item) => {
-        const score = best(item);
-        return make("a", { className: `row${item === next ? " current" : ""}`, href: `#/uebung/${item.id}` },
-          shapeOf(item),
-          make("span", { className: "what" }, make("strong", { textContent: item.name }), make("span", { textContent: item.short })),
-          make("span", {
-            className: `score${score >= PASS ? " passed" : ""}`,
-            textContent: score === null ? "Offen" : `${score} Punkte`,
-          }));
-      }))));
+
+  $("tree").replaceChildren(...[null, ...GROUPS.keys()].map((index) => {
+    const items = EXERCISES.filter((item) => index === null || item.group === index);
+    const button = make("button", { type: "button" },
+      make("span", { textContent: index === null ? "Alle Übungen" : GROUPS[index] }),
+      make("span", { className: "number", textContent: `${items.filter(isPassed).length}/${items.length}` }));
+    button.setAttribute("aria-pressed", index === group);
+    button.onclick = () => {
+      group = index;
+      renderHome();
+      $("tree").children[index === null ? 0 : index + 1].focus();
+    };
+    return button;
+  }));
+
+  $("library").replaceChildren(...EXERCISES.filter((item) => group === null || item.group === group).map((item) => {
+    const { controls, bars } = facts(item);
+    const score = best(item);
+    const row = make("tr", { className: item === next ? "current" : "" },
+      make("td", {}, shapeOf(item)),
+      make("td", {}, make("a", { href: `#/uebung/${item.id}`, textContent: item.name }), make("span", { textContent: item.short })),
+      make("td", { textContent: GROUPS[item.group] }),
+      make("td", { textContent: controls.join(", ") }),
+      make("td", { className: "number", textContent: bars }),
+      make("td", { className: `number score${isPassed(item) ? " passed" : ""}` }, score === null ? "–" : String(score), meter(score ?? 0)));
+    row.onclick = (event) => event.target.closest("a") || (location.hash = `#/uebung/${item.id}`);
+    return row;
+  }));
 }
 
-function renderPlaylist(list) {
-  $("list-name").textContent = list.name;
-  $("list-about").textContent = list.about;
-  $("list-open").href = list.url;
-  const [first, second, why] = list.pair;
-  $("songs").replaceChildren(...list.songs.flatMap((s) => {
-    const paired = s.title === first || s.title === second;
-    const row = make("tr", { className: paired ? "pair" : "" },
-      make("td", {}, make("a", { href: s.url, target: "_blank", rel: "noopener", textContent: s.title })),
-      make("td", { textContent: s.artist }),
-      make("td", { className: "number", textContent: s.length }),
-      make("td", { className: "number", textContent: s.bpm }));
-    if (s.title !== second) return [row];
-    return [row, make("tr", { className: "pair why" },
-      make("td", { colSpan: 4, textContent: `Die zwei passen gut zum Üben. ${why}` }))];
+// Segmented level display, like the meters on a mixer.
+function meter(points) {
+  const bar = make("i", { className: "meter" });
+  bar.style.setProperty("--points", points);
+  return bar;
+}
+
+/* ---------- beat packs ---------- */
+
+const PACK_KEY = "dj-coach-pack";
+let pack = localStorage.getItem(PACK_KEY) in PACKS ? localStorage.getItem(PACK_KEY) : "house";
+const packPeaks = new Map();
+
+function showPeaks() {
+  const rate = 22050;
+  if (!packPeaks.has(pack)) {
+    packPeaks.set(pack, Object.fromEntries(["A", "B"].map((d) => [d, bandPeaks(renderTrack(d, rate, pack), rate)])));
+  }
+  for (const view of [waves, preview]) {
+    view.peaks = packPeaks.get(pack);
+    view.draw();
+  }
+}
+
+function renderPacks() {
+  $("packs").replaceChildren(...Object.entries(PACKS).map(([id, { name }]) => {
+    const button = make("button", { type: "button", className: "pad", textContent: name, disabled: Boolean(run) });
+    button.setAttribute("aria-pressed", id === pack);
+    button.onclick = () => {
+      pack = id;
+      localStorage.setItem(PACK_KEY, id);
+      renderPacks();
+      setTimeout(showPeaks, 20); // let the pressed pad paint first
+    };
+    return button;
   }));
 }
 
@@ -128,6 +150,7 @@ function setControl(key, value, time = performance.now()) {
   state[key] = value;
   engine?.apply(state);
   mixer.show(state, playing());
+  if (!$("wissen").hidden) touchMap(key);
   if (run) run.log.push({ beat: engine.heardBeat(time), key, value });
   else if (exercise) {
     renderSetup();
@@ -136,6 +159,7 @@ function setControl(key, value, time = performance.now()) {
 }
 
 function press(key, time = performance.now()) {
+  if (!$("wissen").hidden) touchMap(key);
   if (!exercise) return;
   if (key === "playA" && !run) begin();
   if (key === "playB" && run) pressB(engine.heardBeat(time));
@@ -161,7 +185,7 @@ function pressB(beat) {
     run.prompts = plan.prompts;
   }
   mixer.show(state, playing());
-  flash(result.points >= 90 ? "Sitzt!" : result.text);
+  flash(result.points >= 90 ? "Genau auf der Eins" : result.text);
 }
 
 function flash(text) {
@@ -216,6 +240,7 @@ async function begin() {
   showingResult = false;
   resetControls();
   if (!setupItems().every((item) => item.done)) return renderIdle();
+  engine.load(pack);
   engine.startA(exercise.startBeat);
   if (exercise.bRunning) engine.startB(exercise.startBeat, exercise.startBeat);
   run = {
@@ -270,9 +295,9 @@ function finish() {
   const weakest = parts.reduce((a, b) => (b.points < a.points ? b : a));
   if (points > (best(exercise) ?? -1)) localStorage.setItem(bestKey(exercise), points);
 
-  $("points").firstElementChild.textContent = points;
+  $("points").replaceChildren(make("strong", { textContent: points }), " von 100", meter(points));
   $("notes").replaceChildren(...parts.flatMap((p) => p.texts).map((text) => make("li", { textContent: text })));
-  $("tip").textContent = weakest.points >= 90 ? "Das war sauber. Mach es gleich noch mal, bis es immer klappt." : weakest.tip;
+  $("tip").textContent = weakest.points >= 90 ? "Sauber. Wiederhol es, bis es jedes Mal klappt." : weakest.tip;
   if (chart) drawChart(finished, chart);
   hasChart = Boolean(chart);
   renderIdle();
@@ -312,14 +337,16 @@ function renderSetup() {
   $("main").disabled = !ready;
   $("main").textContent = !ready ? "Stell erst die Regler ein" : showingResult ? "Noch mal" : "Übung starten";
   if (showingResult) return;
-  $("headline").textContent = ready ? "Bereit?" : "Stell deine Regler ein";
+  $("headline").textContent = ready ? "Bereit" : "Regler einstellen";
   $("hint").textContent = ready
     ? hardware ? "Drück Play auf Deck A oder klick auf „Übung starten“." : "Der Coach zählt mit und sagt dir, wann du dran bist."
-    : "Die gelben Regler im Mischpult stehen noch falsch. Reagiert einer nicht, beweg ihn kurz.";
+    : "Die markierten Regler im Mischpult stehen noch falsch. Reagiert einer nicht, beweg ihn kurz.";
 }
 
 function renderIdle() {
   const running = Boolean(run);
+  renderPacks();
+  $("main").dataset.icon = running ? "stop" : "play";
   $("stage").classList.remove("go");
   $("stage").classList.toggle("running", running);
   $("live").hidden = showingResult;
@@ -327,7 +354,7 @@ function renderIdle() {
   $("figure").hidden = !(showingResult && hasChart);
   $("waves").style.visibility = $("figure").hidden ? "" : "hidden";
   $("main").classList.toggle("quiet", running);
-  mixer.use(usedControls(exercise), { hardware, caps: exercise.id === "echo" ? { volA: "X" } : {} });
+  mixer.use(usedControls(exercise), { hardware, caps: exercise.caps });
   mixer.highlight([]);
   mixer.show(state, playing());
   const score = best(exercise);
@@ -403,6 +430,10 @@ function onConnection(status) {
   hardware = status === "connected";
   if (was !== hardware) known.clear();
   $("connection").classList.toggle("on", hardware);
+  $("connect").hidden = true;
+  $("map-hint").textContent = hardware
+    ? "Beweg etwas am FLX4, hier leuchtet es auf."
+    : "Klick auf ein Teil, um zu sehen, was es macht.";
   $("connection").textContent = {
     connected: "DDJ-FLX4 verbunden",
     missing: "Kein FLX4 gefunden, du übst mit Maus und Tastatur",
@@ -412,6 +443,14 @@ function onConnection(status) {
   if (was && !hardware && run) cancel();
   if (exercise && !run) renderIdle();
 }
+
+let connecting = null;
+const connect = () => (connecting ??= connectController({
+  onState: onConnection,
+  onEvent: (event) =>
+    event.type === "button" ? press(event.key, event.time) : setControl(event.key, event.value, event.time),
+}));
+$("connect").onclick = connect;
 
 let booting = null;
 // Needs a click or key press first, browsers do not allow sound before that.
@@ -423,12 +462,9 @@ function boot() {
     const created = new Engine();
     await created.resume();
     engine = created;
+    engine.load(pack);
     engine.apply(state);
-    await connectController({
-      onState: onConnection,
-      onEvent: (event) =>
-        event.type === "button" ? press(event.key, event.time) : setControl(event.key, event.value, event.time),
-    });
+    await connect();
     if (exercise) renderIdle();
     return true;
   })();
@@ -448,11 +484,22 @@ const KEYS = {
   x: () => setControl("volA", 0),
   1: () => setControl("lowA", state.lowA > 0.25 ? 0 : 0.5),
   2: () => setControl("lowB", state.lowB > 0.25 ? 0 : 0.5),
+  3: () => setControl("highA", state.highA > 0.25 ? 0 : 0.5),
+  4: () => setControl("highB", state.highB > 0.25 ? 0 : 0.5),
+  5: () => setControl("midA", state.midA > 0.25 ? 0 : 0.5),
+  6: () => setControl("midB", state.midB > 0.25 ? 0 : 0.5),
   // Held for four bars, the filter travels exactly from centre to the right.
   f: () => {
     clearInterval(filterTimer);
     filterTimer = setInterval(step("filterA", (0.5 * 0.04 * BPM) / (60 * 16)), 40);
   },
+  // Deck B's filter travels from the right back to the centre in eight bars.
+  g: () => {
+    clearInterval(filterTimer);
+    filterTimer = setInterval(() => setControl("filterB", Math.max(0.5, state.filterB - (0.5 * 0.04 * BPM) / (60 * 32))), 40);
+  },
+  ArrowRight: step("xfade", 0.04),
+  ArrowLeft: step("xfade", -0.04),
   ArrowUp: step("volB", 0.04),
   ArrowDown: step("volB", -0.04),
   w: step("volA", 0.04),
@@ -465,11 +512,11 @@ addEventListener("keydown", (event) => {
   const action = KEYS[key];
   if (!action || (!run && key !== "a")) return;
   event.preventDefault();
-  if (event.repeat && !["ArrowUp", "ArrowDown", "w", "s"].includes(key)) return;
+  if (event.repeat && !(key.startsWith("Arrow") || key === "w" || key === "s")) return;
   action();
 });
 addEventListener("keyup", (event) => {
-  if (event.key?.toLowerCase() === "f") clearInterval(filterTimer);
+  if (["f", "g"].includes(event.key?.toLowerCase())) clearInterval(filterTimer);
 });
 addEventListener("blur", () => clearInterval(filterTimer));
 
@@ -477,14 +524,7 @@ addEventListener("hashchange", route);
 route();
 
 // The practice beats take a moment to compute, so the page appears first.
-setTimeout(() => {
-  const rate = 22050;
-  const peaks = { A: bandPeaks(renderTrack("A", rate), rate), B: bandPeaks(renderTrack("B", rate), rate) };
-  for (const view of [waves, preview]) {
-    view.peaks = peaks;
-    view.draw();
-  }
-}, 50);
+setTimeout(showPeaks, 50);
 document.fonts.ready.then(() => {
   waves.draw();
   preview.draw();

@@ -2,7 +2,7 @@
 // connected, otherwise it can be used with mouse, touch or keyboard.
 const KNOBS = [["high", "HI"], ["mid", "MID"], ["low", "LOW"], ["filter", "CFX"]];
 const KEYCAPS = {
-  lowA: "1", lowB: "2", volA: "W S", volB: "↑ ↓", filterA: "F", xfade: "C", fx: "E", playA: "A", playB: "B",
+  lowA: "1", lowB: "2", highA: "3", highB: "4", midA: "5", midB: "6", volA: "W S", volB: "↑ ↓", filterA: "F", filterB: "G", xfade: "C", fx: "E", playA: "A", playB: "B",
 };
 
 const make = (tag, props = {}, ...children) => {
@@ -103,6 +103,7 @@ export class Mixer {
       const value = state[key];
       if (Number(input.value) !== value) input.value = value;
       input.parentElement.style.setProperty("--turn", `${(value - 0.5) * 270}deg`);
+      input.parentElement.style.setProperty("--level", `${value * 270}deg`);
     }
     this.inputs.fx.setAttribute("aria-pressed", Boolean(state.fx));
     for (const deck of ["A", "B"]) this.inputs[`play${deck}`].setAttribute("aria-pressed", Boolean(playing[deck]));

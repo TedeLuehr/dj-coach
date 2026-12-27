@@ -13,9 +13,6 @@ export class Engine {
     this.master.connect(limiter).connect(this.ctx.destination);
     this.decks = {};
     for (const name of ["A", "B"]) {
-      const samples = renderTrack(name, this.ctx.sampleRate);
-      const buffer = this.ctx.createBuffer(1, samples.length, this.ctx.sampleRate);
-      buffer.copyToChannel(samples, 0);
       const low = new BiquadFilterNode(this.ctx, { type: "lowshelf", frequency: 220 });
       const mid = new BiquadFilterNode(this.ctx, { type: "peaking", frequency: 1000, Q: 0.7 });
       const high = new BiquadFilterNode(this.ctx, { type: "highshelf", frequency: 3500 });
@@ -25,7 +22,7 @@ export class Engine {
       const cross = new GainNode(this.ctx);
       low.connect(mid).connect(high).connect(highpass).connect(lowpass);
       lowpass.connect(vol).connect(cross).connect(this.master);
-      this.decks[name] = { buffer, low, mid, high, highpass, lowpass, vol, cross, source: null };
+      this.decks[name] = { buffer: null, low, mid, high, highpass, lowpass, vol, cross, source: null };
     }
     // Echo on deck A, fed after the fader: the tail keeps ringing once A is down.
     this.echoSend = new GainNode(this.ctx, { gain: 0 });
@@ -34,6 +31,18 @@ export class Engine {
     this.decks.A.cross.connect(this.echoSend).connect(delay).connect(this.master);
     delay.connect(this.echoFeedback).connect(delay);
     this.aStart = null; // context time at which deck A's beat 0 lies
+  }
+
+  // Renders both tracks of a beat pack; does nothing if it is already loaded.
+  load(pack) {
+    if (this.pack === pack) return;
+    this.pack = pack;
+    for (const name of ["A", "B"]) {
+      const samples = renderTrack(name, this.ctx.sampleRate, pack);
+      const buffer = this.ctx.createBuffer(1, samples.length, this.ctx.sampleRate);
+      buffer.copyToChannel(samples, 0);
+      this.decks[name].buffer = buffer;
+    }
   }
 
   resume() {

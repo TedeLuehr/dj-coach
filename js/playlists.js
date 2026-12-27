@@ -7,7 +7,7 @@ export const PLAYLISTS = [
   {
     id: "house", name: "House zum Anfangen", menu: "House",
     about: "Gerader Beat, klare Blöcke. Damit fangt ihr an.",
-    pair: ["Losing It", "Ferrari", "Beide 125 BPM. Gut für den langen Übergang."],
+    pair: ["Losing It", "Ferrari", "Beide 125 BPM. Gut für den langen Übergang.", "full"],
     songs: [
       song(122, "6:55", "Cola (Club Mix)", "CamelPhat, Elderbrook", "4VNlKYBs79XVz6W8cHeS2B"),
       song(123, "3:54", "Take It", "Dom Dolla", "14fIlfcmFPlj4V2IazeJ25"),
@@ -22,7 +22,7 @@ export const PLAYLISTS = [
   {
     id: "party", name: "Party, die jeder kennt", menu: "Party",
     about: "Bekannte Dance-Hits zum Mitsingen. Viele sind kurz, also früh mit dem Übergang anfangen.",
-    pair: ["One Kiss (with Dua Lipa)", "Lose Control", "Beide 124 BPM. Gut für den harten Schnitt."],
+    pair: ["One Kiss (with Dua Lipa)", "Lose Control", "Beide 124 BPM. Gut für den harten Schnitt.", "cut"],
     songs: [
       song(118, "2:37", "Ride It", "Regard", "2tnVG71enUj33Ic2nFN6kZ"),
       song(118, "5:06", "Ain't Nobody (Extended Mix)", "Felix Jaehn, Jasmine Thompson", "6kOFGxdsjQaRdI6Elv96uQ"),
@@ -37,7 +37,7 @@ export const PLAYLISTS = [
   {
     id: "melodic", name: "Melodisch und ruhig", menu: "Melodisch",
     about: "Lange Songs, die sich langsam aufbauen. Da habt ihr viel Zeit für den Übergang.",
-    pair: ["Upperground", "Panic Room (Club Mix)", "Beide 123 BPM und rund 7 Minuten lang."],
+    pair: ["Upperground", "Panic Room (Club Mix)", "Beide 123 BPM und rund 7 Minuten lang. Zeit genug für den EQ in drei Stufen.", "eq3"],
     songs: [
       song(122, "3:56", "Aria", "Argy, Omnya", "1o2WYr42HrIoR38WhMy4p6"),
       song(123, "6:45", "Upperground", "ARTBAT", "3xB5R4OXWX3FaLw47jXe5d"),
@@ -50,3 +50,18 @@ export const PLAYLISTS = [
     ],
   },
 ];
+
+const seconds = (length) => length.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+
+// Which exercise fits between two neighbouring songs. Long versions leave room
+// for a long blend, short radio edits need something quick.
+export function bridge(from, to, [first, second, , exercise] = []) {
+  if (from.title === first && to.title === second) return exercise;
+  if (to.bpm - from.bpm > 2) return "echo"; // tempo gap: nothing should overlap
+  const shorter = Math.min(seconds(from.length), seconds(to.length));
+  if (shorter >= 285) return "eq3";
+  if (shorter >= 235) return "full";
+  if (shorter >= 200) return "blend";
+  if (shorter < 180) return "cut";
+  return to.bpm === from.bpm ? "filter" : "tease";
+}

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXERCISES, GROUPS } from "../js/exercises.js";
+import { EXERCISES, facts, GROUPS } from "../js/exercises.js";
+import { PARTS, PLAN } from "../js/learn.js";
 import { createDecoder } from "../js/midi.js";
-import { PLAYLISTS } from "../js/playlists.js";
+import { bridge, PLAYLISTS } from "../js/playlists.js";
 import { scoreStart } from "../js/scoring.js";
 
 const DEFAULTS = {
-  volA: 1, volB: 1, lowA: 0.5, lowB: 0.5, filterA: 0.5, filterB: 0.5, xfade: 0.5, fx: 0,
+  volA: 1, volB: 1, lowA: 0.5, lowB: 0.5, midA: 0.5, midB: 0.5, highA: 0.5, highB: 0.5, filterA: 0.5, filterB: 0.5, xfade: 0.5, fx: 0,
 };
 const at = (beat, key, value) => ({ beat, key, value });
 const sweep = (key, from, to, a, b) =>
@@ -27,7 +28,15 @@ function judge(id, log = [], presses = []) {
 }
 
 const swapAt = (beat) => [at(beat, "lowA", 0), at(beat, "lowB", 0.5)];
+const trade = (band, beat) => [at(beat, `${band}A`, 0), at(beat, `${band}B`, 0.5)];
 const PERFECT = {
+  bassbreak: [[at(16, "lowA", 0), at(32, "lowA", 0.5)]],
+  hiswap: [trade("high", 32)],
+  blend: [sweep("xfade", 32, 48, 0, 1)],
+  eq3: [[...trade("high", 32), ...trade("mid", 48), ...trade("low", 64)]],
+  filterin: [[...sweep("filterB", 32, 64, 1, 0.5), at(64, "lowA", 0)]],
+  tease: [[at(24, "xfade", 1), at(28, "xfade", 0), at(32, "xfade", 1)]],
+  final: [[...sweep("volB", 34, 60, 0, 1), ...swapAt(64), ...sweep("filterA", 80, 96, 0.5, 1), at(96, "volA", 0)], [[32, 32]]],
   start: [[], [[32, 32], [64, 64], [96, 96], [128, 128]]],
   fadein: [sweep("volB", 32, 64, 0, 1)],
   swap: [swapAt(32)],
@@ -43,7 +52,7 @@ test("every exercise gives 100 for a perfect run and little for doing nothing", 
     assert.ok(GROUPS[exercise.group]);
     const perfect = judge(exercise.id, ...PERFECT[exercise.id]);
     assert.equal(perfect.total, 100, `${exercise.id}: ${perfect.text}`);
-    if (exercise.id !== "full") assert.ok(judge(exercise.id).total <= 10, exercise.id);
+    if (!exercise.afterStart) assert.ok(judge(exercise.id).total <= 10, exercise.id);
   }
 });
 
@@ -82,5 +91,35 @@ test("playlists: unique links, ordered by tempo, pairs exist at equal tempo", ()
     assert.deepEqual(songs.map((s) => s.bpm), songs.map((s) => s.bpm).sort((a, b) => a - b));
     const [a, b] = pair.slice(0, 2).map((title) => songs.find((s) => s.title === title));
     assert.equal(a.bpm, b.bpm);
+  }
+});
+
+test("bass break: turning back early or never moving scores badly", () => {
+  assert.match(judge("bassbreak", [at(16, "lowA", 0), at(24, "lowA", 0.5)]).text, /nicht bis kurz vor/);
+  assert.equal(judge("tease").total, 0);
+  assert.ok(judge("tease", [at(24, "xfade", 1)]).total <= 30);
+});
+
+test("bridges between songs always point to a real exercise", () => {
+  for (const { songs, pair } of PLAYLISTS) {
+    for (let i = 1; i < songs.length; i++) {
+      assert.ok(EXERCISES.some((e) => e.id === bridge(songs[i - 1], songs[i], pair)));
+    }
+  }
+});
+
+test("plan and controller map only link to exercises that exist", () => {
+  const ids = new Set(EXERCISES.map((item) => item.id));
+  const linked = JSON.stringify([PLAN, PARTS]).matchAll(/"exercise":"([^"]+)"/g);
+  const found = [...linked].map((match) => match[1]);
+  assert.ok(found.length >= EXERCISES.length);
+  for (const id of found) assert.ok(ids.has(id), id);
+});
+
+test("every exercise has controls and a length for the overview", () => {
+  for (const item of EXERCISES) {
+    const { controls, bars } = facts(item);
+    assert.ok(controls.length > 0 && controls.every(Boolean), item.id);
+    assert.ok(bars > 0, item.id);
   }
 });

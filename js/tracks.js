@@ -1,4 +1,4 @@
-// Renders the two practice tracks as raw samples, so beat positions are exact.
+// Renders the practice tracks as raw samples, so beat positions are exact.
 
 export const BPM = 125;
 export const BLOCKS = 6;
@@ -64,28 +64,61 @@ function chord(rate, notes, seconds, decay) {
   });
 }
 
-// Patterns are [sixteenth, midi note] inside a two-bar loop. Both in A minor.
-const TRACKS = {
-  A: {
-    bass: [[2, 33], [6, 33], [10, 33], [14, 36], [18, 33], [22, 33], [26, 31], [30, 28]],
-    bassLength: 0.17,
-    bright: 0.25,
-    stabs: [[3, [57, 60, 64]], [11, [57, 60, 64]], [19, [55, 59, 62]], [27, [55, 59, 62]]],
-    stabDecay: 11,
-    parts: ["kbhc", "kbhcs", "kbhcso", "kbhc", "kbh", "kh"],
+// Patterns are [sixteenth, midi note] inside a two-bar loop. Inside a pack both
+// tracks share a key, so they always fit together. All packs share `parts`:
+// the exercises rely on where bass and drums come in.
+const PARTS = {
+  A: ["kbhc", "kbhcs", "kbhcso", "kbhc", "kbh", "kh"],
+  B: ["kho", "kbhco", "kbhcso", "kbhcso", "kbhcs", "kbh"],
+};
+const every = (step, from, notes) => Array.from({ length: 32 / step }, (_, i) => [from + i * step, notes[Math.floor((i * notes.length * step) / 32)]]);
+
+export const PACKS = {
+  house: {
+    name: "House",
+    A: {
+      bass: [[2, 33], [6, 33], [10, 33], [14, 36], [18, 33], [22, 33], [26, 31], [30, 28]],
+      bassLength: 0.17, bright: 0.25,
+      stabs: [[3, [57, 60, 64]], [11, [57, 60, 64]], [19, [55, 59, 62]], [27, [55, 59, 62]]], stabDecay: 11,
+    },
+    B: {
+      bass: [[2, 33], [3, 33], [7, 40], [10, 38], [15, 33], [18, 33], [19, 33], [23, 36], [26, 38], [30, 40]],
+      bassLength: 0.11, bright: 0.5,
+      stabs: [[0, [69]], [6, [72]], [12, [76]], [16, [74]], [22, [72]], [28, [67]]], stabDecay: 5,
+    },
   },
-  B: {
-    bass: [[2, 33], [3, 33], [7, 40], [10, 38], [15, 33], [18, 33], [19, 33], [23, 36], [26, 38], [30, 40]],
-    bassLength: 0.11,
-    bright: 0.5,
-    stabs: [[0, [69]], [6, [72]], [12, [76]], [16, [74]], [22, [72]], [28, [67]]],
-    stabDecay: 5,
-    parts: ["kho", "kbhco", "kbhcso", "kbhcso", "kbhcs", "kbh"],
+  disco: {
+    name: "Disco",
+    // Octave bass and seventh chords in D minor.
+    A: {
+      bass: every(2, 0, [38, 38, 34, 36]).map(([step, note], i) => [step, note + (i % 2) * 12]),
+      bassLength: 0.13, bright: 0.4,
+      stabs: [[2, [62, 65, 69, 72]], [7, [62, 65, 69, 72]], [18, [58, 62, 65, 69]], [26, [60, 64, 67, 70]]], stabDecay: 8,
+    },
+    B: {
+      bass: [[0, 38], [3, 38], [6, 50], [8, 45], [11, 45], [14, 48], [16, 43], [19, 43], [22, 55], [24, 45], [28, 48]],
+      bassLength: 0.15, bright: 0.35,
+      stabs: [[4, [74, 77]], [10, [72, 77]], [14, [69, 74]], [20, [70, 74]], [28, [72, 76]]], stabDecay: 6,
+    },
+  },
+  techno: {
+    name: "Techno",
+    // Rolling single-note bass, dark and sparse, in E.
+    A: {
+      bass: every(1, 0, [28]).filter(([step]) => step % 4),
+      bassLength: 0.08, bright: 0.2,
+      stabs: [[6, [52, 55, 58]], [22, [52, 55, 58]]], stabDecay: 4,
+    },
+    B: {
+      bass: every(2, 2, [28, 28, 31, 28]).filter(([step]) => step < 32),
+      bassLength: 0.14, bright: 0.55,
+      stabs: [[3, [64]], [6, [64]], [9, [67]], [19, [64]], [22, [70]], [25, [67]]], stabDecay: 9,
+    },
   },
 };
 
-export function renderTrack(name, rate) {
-  const spec = TRACKS[name];
+export function renderTrack(name, rate, pack = "house") {
+  const spec = { ...PACKS[pack][name], parts: PARTS[name] };
   const spb = 60 / BPM;
   const totalBeats = BLOCKS * BEATS_PER_BLOCK;
   const out = new Float32Array(Math.ceil(totalBeats * spb * rate));

@@ -1,6 +1,6 @@
 // Every exercise: what to do, the mixer position to start from, the live
 // prompts and how a finished run is judged. All timing is in deck A beats.
-import { BLOCK, bassLevel, scoreFades, scoreGesture, scoreSwap, scoreSweep, settledFrom } from "./scoring.js";
+import { BLOCK, bassLevel, scoreFades, scoreGesture, scoreSwap, scoreSweep, segments, settledFrom } from "./scoring.js";
 import { BPM } from "./tracks.js";
 
 const up = (d) => ({ key: `vol${d}`, ok: (v) => v > 0.85, preset: 1, text: `Lautstärke-Fader ${d} ganz hoch` });
@@ -10,6 +10,10 @@ const cut = (d) => ({ key: `low${d}`, ok: (v) => v < 0.06, preset: 0, text: `LOW
 const centre = { key: "xfade", ok: (v) => v > 0.35 && v < 0.65, preset: 0.5, text: "Crossfader in die Mitte" };
 const left = { key: "xfade", ok: (v) => v < 0.04, preset: 0, text: "Crossfader ganz nach links" };
 const filterOff = { key: "filterA", ok: (v) => v > 0.44 && v < 0.56, preset: 0.5, text: "Filter-Regler (CFX) A in die Mitte" };
+
+const EQ = { high: "HI", mid: "MID", low: "LOW" };
+const open = (band, d) => ({ key: band + d, ok: (v) => v > 0.42 && v < 0.6, preset: 0.5, text: `${EQ[band]}-Regler ${d} in die Mitte` });
+const shut = (band, d) => ({ key: band + d, ok: (v) => v < 0.06, preset: 0, text: `${EQ[band]}-Regler ${d} ganz nach links` });
 
 const T = 32; // the block boundary most exercises aim for
 const window = (run, from, to) => ({ initial: run.initial, log: run.log, from, to });
@@ -32,7 +36,25 @@ const cutToB = (run, weight) => part(weight, scoreGesture(window(run, 8, T + 12)
   target: T, bpm: BPM, name: "Der Schnitt", missing: "Der Crossfader war am Ende nicht ganz rechts.",
 }), "Zähl die letzten vier Schläge laut und zieh den Crossfader genau auf der Eins.");
 
-export const GROUPS = ["Grundlagen", "Übergänge", "Mit Effekt"];
+// One quick gesture inside its own time window. If the control already stands
+// at its goal when the window opens, the move never happened.
+function hit(run, weight, { from, to, target, done, begun, name, missing, tip }) {
+  const view = window(run, from, to);
+  const already = done(segments(view.initial, view.log, from, to)[0].state);
+  return part(weight, already ? { points: 0, text: missing } : scoreGesture(view, { done, begun, target, bpm: BPM, name, missing }), tip);
+}
+
+// Trades one EQ band between the decks: A closes while B opens.
+const tradeBand = (run, weight, band, target) => hit(run, weight, {
+  from: target - 14, to: target + 12, target,
+  done: (s) => s[`${band}A`] < 0.06 && s[`${band}B`] > 0.4,
+  begun: (s) => s[`${band}A`] < 0.4 || s[`${band}B`] > 0.1,
+  name: `Der ${EQ[band]}-Tausch`,
+  missing: `${EQ[band]} wurde nicht ganz getauscht: A muss links stehen, B in der Mitte.`,
+  tip: `Leg beide Hände einen Takt vorher an die ${EQ[band]}-Regler und dreh sie zusammen.`,
+});
+
+export const GROUPS = ["Grundlagen", "Übergänge", "Effekte und Tricks", "Abschluss"];
 
 export const EXERCISES = [
   {
@@ -43,7 +65,6 @@ export const EXERCISES = [
     steps: ["Zähl mit: Ein Block hat 8 Takte mit je 4 Schlägen.", "Leg den Finger auf Play von Deck B.", "Drück genau auf der ersten Eins des neuen Blocks."],
     setup: [up("A"), up("B"), flat("A"), cut("B"), centre],
     startBeat: 16, targets: [32, 64, 96, 128], repeats: true, endBeat: 138,
-    keys: "B: Play auf Deck B",
     judge(run) {
       const results = this.targets.map((target) => run.starts.get(target));
       return { parts: results.map((r, i) => part(0.25, {
@@ -64,7 +85,6 @@ export const EXERCISES = [
       { beat: 32, action: "Fader B hochschieben", controls: ["volB"], hint: "Hand an den Fader von Deck B." },
       { beat: 64, action: "Fader B ganz oben", controls: ["volB"], hint: "Langsam und gleichmäßig weiter." },
     ],
-    keys: "↑ ↓: Fader von B",
     judge: (run) => ({
       parts: [part(1, scoreSweep(run, { key: "volB", from: 32, to: 64, start: 0, end: 1, name: "Der Fader" }),
         "Teil den Weg auf: jeden Takt ein kleines Stück, nach vier Takten die Hälfte.")],
@@ -80,8 +100,43 @@ export const EXERCISES = [
     setup: [up("A"), up("B"), flat("A"), cut("B"), centre],
     startBeat: 8, bRunning: true, endBeat: 48,
     prompts: [{ beat: T, action: "Bass tauschen", controls: ["lowA", "lowB"], hint: "Linke Hand an LOW A, rechte Hand an LOW B." }],
-    keys: "1 und 2: Bass von A und B an oder aus",
     judge: (run) => ({ parts: [judgeSwap(run, T, 8, 48)], chart: { from: 8, to: 48, target: T, lines: bassLines } }),
+  },
+  {
+    id: "bassbreak", group: 0, name: "Bass-Break",
+    shape: { a: [[0, 1], [0.3, 1], [0.3, 0.35], [0.65, 0.35], [0.65, 1], [1, 1]], b: [[0, 0], [1, 0]] },
+    short: "Vier Takte Spannung, dann kommt der Bass zurück",
+    detail: "Nur Deck A. Fehlt der Bass kurz, wirkt er danach doppelt so stark. Den Trick kannst du in jedem Song benutzen.",
+    steps: ["4 Takte vor dem neuen Block: LOW A schnell nach links.", "Vier Takte aushalten, nicht früher zurückdrehen.", "Auf der Eins LOW A zurück in die Mitte."],
+    setup: [up("A"), flat("A"), left],
+    startBeat: 4, endBeat: 44,
+    prompts: [
+      { beat: 16, action: "Bass raus", controls: ["lowA"], hint: "Hand an LOW A, gleich ganz nach links." },
+      { beat: T, action: "Bass rein", controls: ["lowA"], hint: "Aushalten. Auf der Eins zurück in die Mitte." },
+    ],
+    judge: (run) => ({
+      parts: [
+        hit(run, 0.5, { from: 4, to: 29, target: 16, done: (s) => s.lowA < 0.06, begun: (s) => s.lowA < 0.4,
+          name: "Der Bass", missing: "Der Bass war nicht bis kurz vor dem neuen Block draußen.", tip: "Dreh LOW A in einem Zug ganz nach links und lass ihn dort." }),
+        hit(run, 0.5, { from: 24, to: 44, target: T, done: (s) => s.lowA > 0.42, begun: (s) => s.lowA > 0.1,
+          name: "Die Rückkehr", missing: "Der Bass kam nicht auf den neuen Block zurück.", tip: "Zähl die letzten vier Schläge laut und dreh genau auf der Eins zurück." }),
+      ],
+      chart: { from: 4, to: 44, target: T, lines: [bassLines[0]] },
+    }),
+  },
+  {
+    id: "hiswap", group: 0, name: "Höhen-Tausch",
+    shape: { a: [[0, 1], [0.5, 1], [0.5, 0.7], [1, 0.7]], b: [[0, 0.2], [0.5, 0.2], [0.5, 0.5], [1, 0.5]] },
+    short: "Erst die Hi-Hats wechseln, der Bass kommt später",
+    detail: "Beide Decks laufen. Du tauschst nur die Höhen. So kündigt sich B an, ohne dass der Bass schon wechselt.",
+    steps: ["Linke Hand an HI A, rechte Hand an HI B.", "Auf der Eins: HI A nach links, HI B in die Mitte.", "Achte auf die Hi-Hats, das helle Zischeln zwischen den Schlägen."],
+    setup: [up("A"), up("B"), open("high", "A"), shut("high", "B"), cut("B"), centre],
+    startBeat: 8, bRunning: true, endBeat: 48,
+    prompts: [{ beat: T, action: "Höhen tauschen", controls: ["highA", "highB"], hint: "Linke Hand an HI A, rechte Hand an HI B." }],
+    judge: (run) => ({
+      parts: [tradeBand(run, 1, "high", T)],
+      chart: { from: 8, to: 48, target: T, lines: ["A", "B"].map((d) => ({ name: `Höhen ${d}`, value: (s) => Math.min(1, s[`high${d}`] * 2) })) },
+    }),
   },
   {
     id: "full", group: 1, name: "Der lange Übergang",
@@ -98,7 +153,6 @@ export const EXERCISES = [
         { beat: target + 2 * BLOCK, action: "A muss raus sein", controls: ["volA"], hint: "Schieb den Fader von A langsam runter." },
       ],
     }),
-    keys: "B: Play auf Deck B, ↑ ↓: Fader von B, W S: Fader von A, 1 und 2: Bass von A und B",
     judge(run) {
       const [[start, press]] = run.starts;
       const swap = start + BLOCK;
@@ -118,22 +172,58 @@ export const EXERCISES = [
     id: "cut", group: 1, name: "Der harte Schnitt",
     shape: { a: [[0, 1], [0.5, 1], [0.5, 0]], b: [[0.5, 0], [0.5, 1], [1, 1]] },
     short: "Mit dem Crossfader auf die Eins umschalten",
-    detail: "Schnell und mit Wumms. Klappt auch, wenn zwei Songs nicht lange zusammen klingen.",
+    detail: "Schnell und direkt. Klappt auch, wenn zwei Songs nicht lange zusammen klingen.",
     steps: ["Der Crossfader steht links, du hörst nur A.", "Hand an den Crossfader, die letzten vier Schläge zählen.", "Auf der Eins in einem Zug ganz nach rechts."],
     setup: [up("A"), up("B"), flat("A"), flat("B"), left],
     startBeat: 8, bRunning: true, endBeat: 44,
     prompts: [{ beat: T, action: "Crossfader rüber", controls: ["xfade"], hint: "Hand an den Crossfader." }],
-    keys: "C: Crossfader umschalten",
     judge: (run) => ({
       parts: [cutToB(run, 1)],
       chart: { from: 8, to: 44, target: T, lines: [{ name: "Crossfader (oben ist B)", value: (s) => s.xfade }] },
     }),
   },
   {
+    id: "blend", group: 1, name: "Crossfader-Blende",
+    shape: { a: [[0, 1], [0.35, 1], [0.8, 0]], b: [[0.35, 0], [0.8, 1], [1, 1]] },
+    short: "In vier Takten von links nach rechts gleiten",
+    detail: "Der Mittelweg zwischen langem Übergang und hartem Schnitt. Beide Songs klingen nur kurz zusammen.",
+    steps: ["Der Crossfader steht links, du hörst nur A.", "Mit dem neuen Block langsam losschieben, nach 2 Takten bist du in der Mitte.", "Nach 4 Takten steht er ganz rechts."],
+    setup: [up("A"), up("B"), flat("A"), flat("B"), left],
+    startBeat: 16, bRunning: true, endBeat: 54,
+    caps: { xfade: "← →" },
+    prompts: [
+      { beat: T, action: "Crossfader schieben", controls: ["xfade"], hint: "Hand an den Crossfader, gleich langsam nach rechts." },
+      { beat: 48, action: "Crossfader ganz rechts", controls: ["xfade"], hint: "Gleichmäßig weiter, nicht stehen bleiben." },
+    ],
+    judge: (run) => ({
+      parts: [part(1, scoreSweep(run, { key: "xfade", from: T, to: 48, start: 0, end: 1, name: "Der Crossfader" }),
+        "Zähl die Takte mit: nach jedem Takt ein Viertel des Weges.")],
+      chart: { from: 24, to: 54, target: 48, lines: [{ name: "Crossfader (oben ist B)", value: (s) => s.xfade }], ideal: [[T, 0], [48, 1]] },
+    }),
+  },
+  {
+    id: "eq3", group: 1, name: "EQ in drei Stufen",
+    shape: { a: [[0, 1], [0.25, 1], [0.25, 0.75], [0.5, 0.75], [0.5, 0.5], [0.75, 0.5], [0.75, 0]], b: [[0, 0.1], [0.25, 0.1], [0.25, 0.3], [0.5, 0.3], [0.5, 0.55], [0.75, 0.55], [0.75, 1], [1, 1]] },
+    short: "Erst Höhen, dann Mitten, zuletzt der Bass",
+    detail: "Du baust B Schicht für Schicht auf und A genauso ab. Sehr sauber, weil nie zwei gleiche Bereiche gegeneinander spielen.",
+    steps: ["Neuer Block: HI tauschen.", "4 Takte später: MID tauschen.", "Nächster Block: LOW tauschen. Jetzt gehört alles B."],
+    setup: [up("A"), up("B"), open("high", "A"), open("mid", "A"), flat("A"), shut("high", "B"), shut("mid", "B"), cut("B"), centre],
+    startBeat: 16, bRunning: true, endBeat: 78,
+    prompts: [
+      { beat: T, action: "HI tauschen", controls: ["highA", "highB"], hint: "Beide Hände an die obersten EQ-Regler." },
+      { beat: 48, action: "MID tauschen", controls: ["midA", "midB"], hint: "Eine Reihe tiefer: beide Hände an MID." },
+      { beat: 64, action: "LOW tauschen", controls: ["lowA", "lowB"], hint: "Noch eine Reihe tiefer: beide Hände an LOW." },
+    ],
+    judge: (run) => ({
+      parts: [tradeBand(run, 0.3, "high", T), tradeBand(run, 0.3, "mid", 48), judgeSwap(run, 64, 50, 78, 0.4)],
+      chart: { from: 24, to: 78, target: 64, lines: ["A", "B"].map((d) => ({ name: `Summe EQ ${d}`, value: (s) => (s[`high${d}`] + s[`mid${d}`] + s[`low${d}`]) / 1.5 })) },
+    }),
+  },
+  {
     id: "filter", group: 2, name: "Filter und Schnitt",
     shape: { a: [[0, 1], [0.2, 1], [0.5, 0.25], [0.5, 0]], b: [[0.5, 0], [0.5, 1], [1, 1]] },
     short: "A mit dem Filter dünn drehen, dann umschalten",
-    detail: "Der Filter nimmt A langsam den Bass weg. Das baut Spannung auf, bis B voll einschlägt.",
+    detail: "Der Filter nimmt A langsam den Bass weg. Das baut Spannung auf, bis B mit vollem Bass übernimmt.",
     steps: ["4 Takte vor dem neuen Block: Dreh den Filter-Regler (CFX) von A langsam nach rechts.", "Zum Ende der 4 Takte ist er ganz rechts.", "Auf der Eins den Crossfader nach rechts ziehen."],
     setup: [up("A"), up("B"), flat("A"), flat("B"), left, filterOff],
     startBeat: 4, bRunning: true, endBeat: 44,
@@ -141,7 +231,6 @@ export const EXERCISES = [
       { beat: 16, action: "Filter A aufdrehen", controls: ["filterA"], hint: "Hand an den Filter-Regler (CFX) von Deck A." },
       { beat: T, action: "Crossfader rüber", controls: ["xfade"], hint: "Filter langsam weiter nach rechts, andere Hand an den Crossfader." },
     ],
-    keys: "F gedrückt halten: Filter von A, C: Crossfader umschalten",
     judge: (run) => ({
       parts: [
         part(0.5, scoreSweep(run, { key: "filterA", from: 16, to: T, start: 0.5, end: 1, name: "Der Filter" }),
@@ -158,7 +247,7 @@ export const EXERCISES = [
     }),
   },
   {
-    id: "echo", group: 2, name: "Echo-Ausstieg",
+    id: "echo", group: 2, name: "Echo-Ausstieg", caps: { volA: "X" },
     shape: { a: [[0, 1], [0.5, 1], [0.5, 0.6], [0.58, 0], [0.62, 0], [0.62, 0.4], [0.7, 0], [0.74, 0], [0.74, 0.25], [0.82, 0]], b: [[0.5, 0], [0.5, 1], [1, 1]] },
     short: "A im Echo ausklingen lassen und B starten",
     detail: "Rettet dich immer: A verhallt im Echo, und B startet frisch. Das Tempo muss dafür kaum passen.",
@@ -167,7 +256,6 @@ export const EXERCISES = [
     startBeat: 8, targets: [T], bFrom: 32, endBeat: 46, startAction: "Fader A runter und Play B", startControls: ["volA", "playB"],
     prompts: [{ beat: 24, action: "Beat FX einschalten", controls: ["fx"], hint: "Finger auf ON/OFF bei Beat FX, rechts am Mixer." }],
     startHint: "Eine Hand an den Fader von A, die andere auf Play von Deck B.",
-    keys: "E: Echo an oder aus, X: Fader A runter, B: Play auf Deck B",
     judge(run) {
       const view = window(run, 8, 46);
       const press = run.starts.get(T);
@@ -194,6 +282,101 @@ export const EXERCISES = [
       };
     },
   },
+  {
+    id: "filterin", group: 2, name: "Filter-Einblende",
+    shape: { a: [[0, 1], [0.75, 1], [0.75, 0.6], [1, 0.6]], b: [[0.15, 0.1], [0.75, 0.8], [0.75, 1], [1, 1]] },
+    short: "B kommt dünn rein und wird immer voller",
+    detail: "Der Filter von B steht ganz rechts, man hört nur das Zischeln. Drehst du ihn zur Mitte, wächst B langsam an.",
+    steps: ["Mit dem neuen Block: Filter-Regler (CFX) B langsam Richtung Mitte drehen.", "Nach 8 Takten steht er genau in der Mitte.", "Dann sofort LOW A nach links, damit nur ein Bass übrig bleibt."],
+    setup: [up("A"), up("B"), flat("A"), flat("B"), centre, { key: "filterB", ok: (v) => v > 0.95, preset: 1, text: "Filter-Regler (CFX) B ganz nach rechts" }],
+    startBeat: 24, bRunning: true, endBeat: 76,
+    prompts: [
+      { beat: T, action: "Filter B zurückdrehen", controls: ["filterB"], hint: "Hand an den Filter-Regler (CFX) von Deck B." },
+      { beat: 64, action: "Bass von A raus", controls: ["filterB", "lowA"], hint: "Filter langsam weiter zur Mitte, andere Hand an LOW A." },
+    ],
+    judge: (run) => ({
+      parts: [
+        part(0.6, scoreSweep(run, { key: "filterB", from: T, to: 64, start: 1, end: 0.5, name: "Der Filter" }),
+          "Acht Takte sind lang. Dreh pro Takt nur ein kleines Stück."),
+        hit(run, 0.4, { from: 48, to: 76, target: 64, done: (s) => s.lowA < 0.06, begun: (s) => s.lowA < 0.4,
+          name: "Der Bass von A", missing: "Der Bass von A war am Ende noch offen.", tip: "Leg die linke Hand schon früh an LOW A und dreh auf der Eins zu." }),
+      ],
+      chart: { from: 24, to: 76, target: 64, ideal: [[T, 1], [64, 0]], lines: [
+        { name: "Filter B", value: (s) => Math.max(0, s.filterB * 2 - 1) }, { name: "Bass A", value: (s) => bassLevel(s, "A") },
+      ] },
+    }),
+  },
+  {
+    id: "tease", group: 2, name: "Teaser-Schnitt",
+    shape: { a: [[0, 1], [0.45, 1], [0.45, 0], [0.55, 0], [0.55, 1], [0.65, 1], [0.65, 0]], b: [[0.45, 0], [0.45, 1], [0.55, 1], [0.55, 0], [0.65, 0], [0.65, 1], [1, 1]] },
+    short: "B einen Takt lang zeigen, dann erst wechseln",
+    detail: "Einen Takt lang ist B da, dann wieder weg. Alle merken, dass gleich etwas passiert, und dann kommt B richtig.",
+    steps: ["2 Takte vor dem neuen Block: Crossfader nach rechts.", "Einen Takt später zurück nach links.", "Auf der Eins wieder rechts, und dort bleiben."],
+    setup: [up("A"), up("B"), flat("A"), flat("B"), left],
+    startBeat: 4, bRunning: true, endBeat: 44,
+    prompts: [
+      { beat: 24, action: "Crossfader rüber", controls: ["xfade"], hint: "Hand an den Crossfader, es geht dreimal schnell." },
+      { beat: 28, action: "Crossfader zurück", controls: ["xfade"], hint: "Gleich wieder ganz nach links." },
+      { beat: T, action: "Crossfader rüber", controls: ["xfade"], hint: "Und jetzt für immer nach rechts." },
+    ],
+    judge(run) {
+      const right = { done: (s) => s.xfade > 0.9, begun: (s) => s.xfade > 0.1 };
+      const back = { done: (s) => s.xfade < 0.1, begun: (s) => s.xfade < 0.9 };
+      return {
+        parts: [
+          hit(run, 0.3, { ...right, from: 12, to: 26.5, target: 24, name: "Das Anteasern", missing: "B war nicht einen ganzen Takt lang da.", tip: "Zieh den Crossfader zwei Takte vor dem Block rüber und zähl bis vier." }),
+          hit(run, 0.3, { ...back, from: 26, to: 30.5, target: 28, name: "Der Rückweg", missing: "Du warst nach einem Takt nicht zurück auf A.", tip: "Denk in Vierteln: vier Schläge B, vier Schläge A, dann der Schnitt." }),
+          hit(run, 0.4, { ...right, from: 30, to: 44, target: T, name: "Der Schnitt", missing: "Am Ende muss der Crossfader ganz rechts bleiben.", tip: "Der letzte Zug zählt am meisten: genau auf die Eins." }),
+        ],
+        chart: { from: 8, to: 44, target: T, lines: [{ name: "Crossfader (oben ist B)", value: (s) => s.xfade }], ideal: [[8, 0], [24, 0], [24, 1], [28, 1], [28, 0], [32, 0], [32, 1], [44, 1]] },
+      };
+    },
+  },
+  {
+    id: "final", group: 3, name: "Kompletter Übergang",
+    shape: { a: [[0, 1], [0.45, 1], [0.45, 0.7], [0.65, 0.65], [0.88, 0.2], [0.88, 0]], b: [[0.1, 0], [0.45, 0.7], [0.45, 1], [1, 1]] },
+    short: "Alles zusammen in 16 Takten",
+    detail: "Starten, einblenden, Bass tauschen, A mit dem Filter dünn drehen und verschwinden lassen. Schaffst du das, kannst du ein Set spielen.",
+    steps: ["B auf einen neuen Block starten, Fader B über 8 Takte hoch.", "Nächster Block: Bass tauschen.", "4 Takte später den Filter (CFX) A langsam nach rechts.", "Mit dem Block danach: Fader A runter."],
+    setup: [up("A"), down("B"), flat("A"), cut("B"), centre, filterOff],
+    startBeat: 16, targets: [32, 64], endBeat: 80,
+    caps: { volA: "X" },
+    afterStart: (target) => ({
+      endBeat: target + 2 * BLOCK + 8,
+      prompts: [
+        { beat: target + BLOCK, action: "Bass tauschen", controls: ["lowA", "lowB"], hint: "Fader B langsam hoch, dann beide Hände an LOW." },
+        { beat: target + BLOCK + 16, action: "Filter A aufdrehen", controls: ["filterA"], hint: "Hand an den Filter-Regler (CFX) von Deck A." },
+        { beat: target + 2 * BLOCK, action: "Fader A runter", controls: ["filterA", "volA"], hint: "Filter weiter nach rechts, andere Hand an Fader A." },
+      ],
+    }),
+    judge(run) {
+      const [[start, press]] = run.starts;
+      const swap = start + BLOCK;
+      const out = swap + BLOCK;
+      return {
+        parts: [
+          part(0.2, press, "Zähl vor dem Start laut mit und drück genau auf die Eins."),
+          judgeSwap(run, swap, start, out - 1, 0.35),
+          part(0.2, scoreSweep(run, { key: "filterA", from: swap + 16, to: out, start: 0.5, end: 1, name: "Der Filter" }), "Verteil den Filter auf vier volle Takte."),
+          hit(run, 0.25, { from: swap + 8, to: out + 8, target: out, done: (s) => s.volA < 0.05, begun: (s) => s.volA < 0.9,
+            name: "Der Abgang von A", missing: "A lief am Ende noch.", tip: "Zieh den Fader von A mit dem letzten Block in einem Ruck runter." }),
+        ],
+        chart: { from: start, to: out + 8, target: swap, lines: bassLines },
+      };
+    },
+  },
 ];
 
 export const PASS = 80;
+
+const CONTROL_NAMES = { vol: "Fader", low: "LOW", mid: "MID", high: "HI", filter: "CFX", play: "Play", xfade: "Crossfader", fx: "Beat FX" };
+
+// Facts for the overview: which controls are trained and how long a run takes.
+export function facts({ prompts, afterStart, targets, startControls = ["playB"], startBeat, endBeat }) {
+  const plan = afterStart?.(targets[0]) ?? { prompts: prompts ?? [], endBeat };
+  const keys = [...(targets ? startControls : []), ...(afterStart ? ["volB"] : []), ...plan.prompts.flatMap((p) => p.controls)];
+  return {
+    controls: [...new Set(keys.map((key) => CONTROL_NAMES[key] ?? CONTROL_NAMES[key.slice(0, -1)]))],
+    bars: Math.round((plan.endBeat - startBeat) / 4),
+  };
+}
