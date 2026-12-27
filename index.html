@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1c1d20">
+<title>DJ-Coach</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 13h4v6H3zM10 6h4v20h-4z' fill='%236aa9ff'/%3E%3Cpath d='M18 9h4v14h-4zM25 12h4v8h-4z' fill='%23ff8552'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a id="logo" href="#/">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path class="a" d="M3 13h4v6H3zM10 6h4v20h-4z"/><path class="b" d="M18 9h4v14h-4zM25 12h4v8h-4z"/></svg>
+    DJ-Coach
+  </a>
+  <nav aria-label="Hauptmenü" id="nav"></nav>
+  <p id="connection" role="status"></p>
+</header>
+
+<main>
+  <section id="exercise" hidden>
+    <div id="stage">
+      <div id="live">
+        <div id="say">
+          <h1 id="title"></h1>
+          <p id="headline" aria-live="polite"></p>
+          <p id="hint"></p>
+        </div>
+        <div id="count" aria-hidden="true">
+          <div id="beats"><b>1</b><b>2</b><b>3</b><b>4</b></div>
+          <p id="bar"></p>
+        </div>
+      </div>
+      <div id="result" hidden>
+        <p id="points"><strong></strong> von 100 Punkten</p>
+        <div><p id="tip"></p><ul id="notes"></ul></div>
+      </div>
+      <div id="actions">
+        <button id="main" class="button"></button>
+        <a id="following" class="button quiet" hidden></a>
+        <span id="best"></span>
+      </div>
+    </div>
+
+    <div id="decks" class="decks">
+      <div class="labels" aria-hidden="true"><span class="deck-A">A</span><span class="deck-B">B</span></div>
+      <canvas id="waves" role="img" aria-label="Wellenformen von Deck A und Deck B"></canvas>
+      <figure id="figure" hidden>
+        <svg id="chart" viewBox="0 0 800 150" preserveAspectRatio="none" role="img" aria-label="Verlauf deiner Regler"></svg>
+        <figcaption id="legend"></figcaption>
+      </figure>
+    </div>
+
+    <div id="below">
+      <div id="mixer" role="group" aria-label="Mischpult"></div>
+      <div id="guide">
+        <div id="setup-box"><h2>Vor dem Start</h2><ul id="setup"></ul></div>
+        <h2>So geht’s</h2>
+        <p id="detail"></p>
+        <ol id="steps"></ol>
+      </div>
+    </div>
+  </section>
+
+  <section id="home" hidden>
+    <div class="next">
+      <div><h1 id="next-name"></h1><p id="next-short"></p></div>
+      <a id="next" class="button">Üben</a>
+    </div>
+    <div class="decks">
+      <div class="labels" aria-hidden="true"><span class="deck-A">A</span><span class="deck-B">B</span></div>
+      <canvas id="preview" aria-hidden="true"></canvas>
+    </div>
+    <div id="groups"></div>
+  </section>
+
+  <section id="playlist" hidden>
+    <div class="list-head">
+      <div><h1 id="list-name"></h1><p id="list-about"></p></div>
+      <a id="list-open" class="button" target="_blank" rel="noopener">In Spotify öffnen</a>
+    </div>
+    <table>
+      <thead><tr><th>Titel</th><th>Interpret</th><th class="number">Dauer</th><th class="number">BPM</th></tr></thead>
+      <tbody id="songs"></tbody>
+    </table>
+  </section>
+</main>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
