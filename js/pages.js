@@ -122,7 +122,6 @@ export function renderMusic(id) {
   }
   $("list-name").textContent = list.name;
   $("list-about").textContent = list.about;
-  $("list-open").href = list.url;
   const [first, second, why] = list.pair;
   $("pair").textContent = `Zum Anfangen: „${first}“ und „${second}“. ${why}`;
   $("songs").replaceChildren(...list.songs.map((s, i) => {

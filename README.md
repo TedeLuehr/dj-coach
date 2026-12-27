@@ -3,6 +3,11 @@
 Live-Coach für den Pioneer DDJ-FLX4: liest Regler, Fader und Play-Tasten mit und
 bewertet, wie gut ein Übergang war. Läuft nur lokal, ohne Abhängigkeiten.
 
+## Online
+
+https://tedeluehr.github.io/dj-coach/ (in Chrome öffnen). Veröffentlicht wird der Stand von
+`main` über GitHub Pages; neue Versionen erscheinen dort nach dem Push von allein.
+
 ## Starten
 
 `start.command` doppelklicken (öffnet Chrome auf http://localhost:8125).
