@@ -47,7 +47,7 @@ export class Mixer {
 
   knob(key, label, deck) {
     const input = this.range(key, `${label} ${deck}`);
-    const dial = make("span", { className: "dial" }, input, make("i"));
+    const dial = make("span", { className: "dial" }, input, make("i"), make("i", { className: "aim" }));
     // Dragging up or right turns the knob clockwise, as in every DJ program.
     dial.onpointerdown = (event) => {
       if (input.disabled) return;
@@ -67,7 +67,7 @@ export class Mixer {
 
   fader(key, label, title) {
     return this.item(key, `fader ${key === "xfade" ? "cross" : "upright"}`, label,
-      make("span", { className: "track" }, this.range(key, title)));
+      make("span", { className: "track" }, this.range(key, title), make("i", { className: "aim" })));
   }
 
   button(key, label, title) {
@@ -94,6 +94,17 @@ export class Mixer {
   highlight(keys) {
     for (const [key, { element }] of Object.entries(this.items)) {
       element.classList.toggle("wanted", keys.includes(key));
+    }
+  }
+
+  // targets: { key: value } where each control should stand right now.
+  aim(targets) {
+    for (const [key, { element }] of Object.entries(this.items)) {
+      const value = targets[key];
+      element.classList.toggle("aimed", value !== undefined);
+      if (value === undefined) continue;
+      element.style.setProperty("--aim", value);
+      element.style.setProperty("--aim-turn", `${(value - 0.5) * 270}deg`);
     }
   }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXERCISES, facts, GROUPS } from "../js/exercises.js";
+import { atLevel, cue, EXERCISES, facts, GROUPS, planOf, stepsAhead } from "../js/exercises.js";
 import { PARTS, PLAN } from "../js/learn.js";
 import { createDecoder } from "../js/midi.js";
 import { bridge, PLAYLISTS } from "../js/playlists.js";
@@ -13,8 +13,8 @@ const at = (beat, key, value) => ({ beat, key, value });
 const sweep = (key, from, to, a, b) =>
   Array.from({ length: 33 }, (_, i) => at(from + ((to - from) * i) / 32, key, a + ((b - a) * i) / 32));
 
-function judge(id, log = [], presses = []) {
-  const exercise = EXERCISES.find((e) => e.id === id);
+function judge(id, log = [], presses = [], level = 2) {
+  const exercise = atLevel(EXERCISES.find((e) => e.id === id), level);
   const initial = { ...DEFAULTS };
   for (const { key, preset, ok } of exercise.setup) {
     assert.ok(ok(preset), `${id}: preset of ${key} must satisfy its own check`);
@@ -116,10 +116,60 @@ test("plan and controller map only link to exercises that exist", () => {
   for (const id of found) assert.ok(ids.has(id), id);
 });
 
-test("every exercise has controls and a length for the overview", () => {
+test("every exercise has controls for the overview", () => {
   for (const item of EXERCISES) {
-    const { controls, bars } = facts(item);
+    const { controls } = facts(item);
     assert.ok(controls.length > 0 && controls.every(Boolean), item.id);
-    assert.ok(bars > 0, item.id);
   }
+});
+
+// Plays a plan exactly as announced.
+function perform(id, level) {
+  const plan = planOf(atLevel(EXERCISES.find((e) => e.id === id), level));
+  const log = plan.flatMap((goal) => (goal.until
+    ? sweep(goal.controls[0], goal.beat, goal.until, goal.from, goal.to[goal.controls[0]])
+    : Object.entries(goal.to).map(([key, value]) => at(goal.beat, key, value))));
+  const presses = plan.filter((g) => g.controls.includes("playB")).map((g) => [g.beat, g.beat]);
+  return judge(id, log, presses, level);
+}
+
+test("doing exactly what the coach announces gives 100 on both plans", () => {
+  for (const { id } of EXERCISES) {
+    for (const level of [1, 2]) {
+      const { total, text } = perform(id, level);
+      assert.equal(total, 100, `${id} level ${level}: ${text}`);
+    }
+  }
+});
+
+test("guided runs never ask for two things at once", () => {
+  for (const item of EXERCISES) {
+    const plan = planOf(atLevel(item, 1));
+    plan.forEach((goal, i) => {
+      assert.equal(goal.controls.length, 1, `${item.id}: ${goal.action}`);
+      const next = plan[i + 1];
+      if (next) assert.ok(next.beat - (goal.until ?? goal.beat) >= 4, `${item.id}: ${goal.action} runs into ${next.action}`);
+      assert.ok(goal.when && goal.hint, `${item.id}: ${goal.action}`);
+    });
+  }
+});
+
+test("cue: a slow move stays on until it ends, then the next goal counts", () => {
+  const plan = planOf(atLevel(EXERCISES.find((e) => e.id === "filter"), 1));
+  assert.equal(cue(plan, 10).now, null);
+  assert.equal(cue(plan, 10).next.beat, 16);
+  assert.equal(cue(plan, 20).now.beat, 16);
+  assert.equal(cue(plan, 20).next.beat, 32);
+  assert.equal(cue(plan, 29).now, null);
+  assert.equal(cue(plan, 32.5).now.beat, 32);
+});
+
+test("steps ahead: a second chance to start deck B is not announced as the next step", () => {
+  const full = atLevel(EXERCISES.find((e) => e.id === "full"), 1);
+  const view = (beat) => cue(stepsAhead(full, [], new Map(), beat), beat);
+  assert.equal(view(20).next.beat, 32);
+  assert.match(view(20).later.action, /Fader B/);
+  assert.equal(view(35).next.beat, 64); // missed the first chance
+  assert.match(view(35).next.action, /Play/);
+  assert.equal(view(70).next, null);
 });

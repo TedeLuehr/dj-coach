@@ -4,7 +4,8 @@ import { ControllerMap } from "./controller-map.js";
 import { EXERCISES, PASS } from "./exercises.js";
 import { PARTS, PLAN, PROBLEMS, SONG, TERMS } from "./learn.js";
 import { bridge, PLAYLISTS } from "./playlists.js";
-import { $, best, make } from "./util.js";
+import { leaveSongs, renderSongs } from "./song-page.js";
+import { $, make, top } from "./util.js";
 
 const find = (id) => EXERCISES.find((item) => item.id === id);
 const practise = (id) => make("a", { className: "link", href: `#/uebung/${id}`, textContent: find(id).name });
@@ -14,7 +15,7 @@ const practise = (id) => make("a", { className: "link", href: `#/uebung/${id}`, 
 const PLAN_KEY = "dj-coach-plan";
 const ticked = () => new Set(JSON.parse(localStorage.getItem(PLAN_KEY) ?? "[]"));
 // Exercises tick themselves off once passed; the other tasks are ticked by hand.
-const isDone = (task, manual) => (task.exercise ? (best(find(task.exercise)) ?? 0) >= PASS : manual.has(task.id));
+const isDone = (task, manual) => (task.exercise ? (top(find(task.exercise)) ?? 0) >= PASS : manual.has(task.id));
 
 export function renderPlan() {
   const manual = ticked();
@@ -28,7 +29,7 @@ export function renderPlan() {
       const ready = isDone(task, manual);
       const row = make("li", { className: ready ? "done" : "" });
       if (task.exercise) {
-        const score = best(find(task.exercise));
+        const score = top(find(task.exercise));
         row.append(make("i", { className: "tick" }), make("span", {}, practise(task.exercise), ` ${find(task.exercise).short}`),
           make("span", { className: "state", textContent: score === null ? "" : `${score} Punkte` }));
       } else {
@@ -105,12 +106,20 @@ export function renderKnowledge() {
 /* ---------- music ---------- */
 
 export function renderMusic(id) {
-  const list = PLAYLISTS.find((item) => item.id === id) ?? PLAYLISTS[0];
-  $("lists").replaceChildren(...PLAYLISTS.map((item) => {
+  const own = { id: "eigene", name: "Eigene Songs", menu: "Eigene Songs" };
+  const list = [own, ...PLAYLISTS].find((item) => item.id === id) ?? own;
+  $("own").hidden = list !== own;
+  $("playlist").hidden = list === own;
+  $("lists").replaceChildren(...[own, ...PLAYLISTS].map((item) => {
     const link = make("a", { href: `#/musik/${item.id}`, textContent: item.menu });
     if (item === list) link.setAttribute("aria-current", "page");
     return link;
   }));
+  leaveSongs();
+  if (list === own) {
+    renderSongs();
+    return list;
+  }
   $("list-name").textContent = list.name;
   $("list-about").textContent = list.about;
   $("list-open").href = list.url;

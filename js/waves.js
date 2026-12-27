@@ -8,8 +8,9 @@ const PLAYHEAD = 0.28; // share of the width that lies in the past
 const FLAGS = 26; // height of the lane that carries the goal labels
 
 // Splits a track into bass and everything above it, as peaks per bin (0..1).
-export function bandPeaks(samples, rate) {
-  const size = (rate * 60) / BPM / PER_BEAT;
+// `start` is the beat at which the samples begin.
+export function bandPeaks(samples, rate, bpm = BPM, start = 0) {
+  const size = (rate * 60) / bpm / PER_BEAT;
   const bins = Math.floor(samples.length / size);
   const low = new Float32Array(bins);
   const high = new Float32Array(bins);
@@ -28,7 +29,7 @@ export function bandPeaks(samples, rate) {
     const top = band.reduce((a, b) => Math.max(a, b), 0) || 1;
     for (let i = 0; i < bins; i++) band[i] /= top;
   }
-  return { low, high };
+  return { low, high, start };
 }
 
 // How much of a deck's bass and highs is audible, 0..1.
@@ -56,6 +57,7 @@ export class Waves {
 
   // view: { beat, state, b, goals }. `b` is { at, from } once deck B runs
   // (its beat `from` lies on deck A's beat `at`), or { parked } before.
+  // `plain` leaves out everything that gives the block border away.
   draw(view = this.view) {
     this.view = view;
     const { canvas, ctx, colour } = this;
@@ -80,13 +82,14 @@ export class Waves {
     ctx.font = "600 12px Archivo, sans-serif";
     ctx.textBaseline = "middle";
     for (let beat = Math.ceil(firstBeat); beat <= lastBeat; beat++) {
-      if (beat < 0 || beat % 4) continue;
-      const block = beat % BLOCK === 0;
+      if (beat < (this.peaks?.A.start ?? 0) || beat % 4) continue;
+      const inBlock = ((beat % BLOCK) + BLOCK) % BLOCK;
+      const block = inBlock === 0 && !view.plain;
       ctx.fillStyle = colour(block ? "grid-strong" : "grid");
       ctx.fillRect(Math.round(toX(beat)), block ? 0 : FLAGS, 1, height);
-      if (!view.goals.some((goal) => goal.beat === beat)) {
+      if (!view.plain && !view.goals.some((goal) => goal.beat === beat)) {
         ctx.fillStyle = colour("text-soft");
-        ctx.fillText(String(((beat % BLOCK) / 4) + 1), toX(beat) + 6, FLAGS / 2);
+        ctx.fillText(String(inBlock / 4 + 1), toX(beat) + 6, FLAGS / 2);
       }
     }
 
@@ -100,8 +103,10 @@ export class Waves {
 
     for (const goal of view.goals) {
       const x = Math.round(toX(goal.beat));
-      if (x < -260 || x > width) continue;
+      const end = goal.until ? Math.round(toX(goal.until)) : x;
+      if (Math.max(end, x + 260) < 0 || x > width) continue;
       ctx.fillStyle = colour("now");
+      ctx.fillRect(x, FLAGS - 6, end - x, 2); // how long a slow move takes
       ctx.fillRect(x, 0, 2, height);
       const text = goal.action;
       ctx.fillRect(x, 0, ctx.measureText(text).width + 16, FLAGS - 4);
@@ -114,7 +119,7 @@ export class Waves {
 
   lane(deck, middle, half, width, scale, from, head, state) {
     const { ctx, colour } = this;
-    const { low, high } = this.peaks[deck];
+    const { low, high, start } = this.peaks[deck];
     const gain = audible(state, deck);
     const step = 2;
     const layers = [
@@ -130,8 +135,8 @@ export class Waves {
         ctx.globalAlpha = past ? 0.45 : 1;
         ctx.beginPath();
         for (let x = past ? 0 : head - (head % step); x < (past ? head - (head % step) : width); x += step) {
-          const a = Math.floor((from + x / scale) * PER_BEAT);
-          const b = Math.max(a + 1, Math.floor((from + (x + step) / scale) * PER_BEAT));
+          const a = Math.floor((from - start + x / scale) * PER_BEAT);
+          const b = Math.max(a + 1, Math.floor((from - start + (x + step) / scale) * PER_BEAT));
           let peak = 0;
           for (let i = Math.max(0, a); i < b && i < layer.band.length; i++) peak = Math.max(peak, layer.band[i]);
           const tall = peak * layer.gain * layer.size * half;

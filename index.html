@@ -32,6 +32,7 @@
           <h1 id="title"></h1>
           <p id="headline" aria-live="polite"></p>
           <p id="hint"></p>
+          <p id="then"></p>
         </div>
         <div id="count" aria-hidden="true">
           <div id="beats"><b>1</b><b>2</b><b>3</b><b>4</b></div>
@@ -62,11 +63,15 @@
       <div id="mixer" role="group" aria-label="Mischpult"></div>
       <div id="guide">
         <div id="setup-box"><h2>Vor dem Start</h2><ul id="setup"></ul></div>
+        <h2 id="levels-name">Schwierigkeit</h2>
+        <div id="levels" class="switch" role="group" aria-labelledby="levels-name"></div>
+        <p id="level-text"></p>
         <h2>So geht’s</h2>
         <p id="detail"></p>
         <ol id="steps"></ol>
-        <h2 id="packs-name">Übungsbeat</h2>
-        <div id="packs" role="group" aria-labelledby="packs-name"></div>
+        <h2 id="packs-name">Musik</h2>
+        <div id="packs" class="switch" role="group" aria-labelledby="packs-name"></div>
+        <p id="pair-now"></p>
       </div>
     </div>
   </section>
@@ -83,7 +88,7 @@
     <div class="browser">
       <div id="tree" role="group" aria-label="Übungen filtern"></div>
       <table>
-        <thead><tr><th>Verlauf</th><th>Übung</th><th>Stufe</th><th>Regler</th><th class="number">Takte</th><th class="number">Bestwert</th></tr></thead>
+        <thead><tr><th>Verlauf</th><th>Übung</th><th>Bereich</th><th>Regler</th><th class="number">Geführt</th><th class="number">Weniger Hilfe</th><th class="number">Ohne Hilfe</th></tr></thead>
         <tbody id="library"></tbody>
       </table>
     </div>
@@ -120,6 +125,29 @@
 
   <section id="musik" hidden>
     <div id="lists" role="group" aria-label="Playlist wählen"></div>
+    <div id="own">
+      <div class="list-head" id="drop">
+        <div><h1>Eigene Songs</h1><p class="lead">Zieh MP3, M4A oder WAV hierher. Der Coach sucht Tempo, Blöcke und gute Stellen für einen Übergang. Die Songs bleiben auf diesem Rechner.</p></div>
+        <label class="button file">Songs auswählen<input id="own-files" type="file" accept="audio/*" multiple></label>
+      </div>
+      <p id="own-status" role="status"></p>
+      <table id="own-table">
+        <thead><tr><th>Deck</th><th>Song</th><th class="number">BPM</th><th class="number">Dauer</th><th></th></tr></thead>
+        <tbody id="own-songs"></tbody>
+      </table>
+      <div id="own-pair" hidden>
+        <div id="own-decks"></div>
+        <div class="spots-head"><h2>Hier passt ein Übergang</h2><p id="own-tempo" class="lead"></p></div>
+        <table>
+          <thead><tr><th class="number">Stelle in A</th><th>Übergang</th><th>Warum hier</th><th></th></tr></thead>
+          <tbody id="spots"></tbody>
+        </table>
+        <p id="no-spots" class="lead" hidden>Song A ist zu kurz für einen Übergang. Lade einen längeren auf Deck A.</p>
+      </div>
+      <h2>Und Spotify?</h2>
+      <p class="lead">Spotify erlaubt anderen Programmen nicht, seine Songs zu mischen. Die Spotify-Playlists daneben kannst du aber in rekordbox auflegen. Für den Coach brauchst du Dateien, zum Beispiel gekauft bei Beatport oder Bandcamp. Zwei Songs zum Testen liegen nach der Installation von rekordbox unter Musik, PioneerDJ, Demo Tracks.</p>
+    </div>
+    <div id="playlist">
     <div class="list-head">
       <div><h1 id="list-name"></h1><p id="list-about" class="lead"></p></div>
       <a id="list-open" class="button second" target="_blank" rel="noopener">In Spotify öffnen</a>
@@ -129,6 +157,7 @@
       <thead><tr><th class="number">BPM</th><th>Song</th><th class="number">Dauer</th><th>Übergang zum nächsten</th></tr></thead>
       <tbody id="songs"></tbody>
     </table>
+    </div>
   </section>
 </main>
 <script type="module" src="js/app.js"></script>

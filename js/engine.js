@@ -1,7 +1,5 @@
 // Two-deck player with a small mixer, driven by normalised 0..1 controls.
-import { BPM, renderTrack } from "./tracks.js";
-
-const SPB = 60 / BPM;
+import { BPM, clock, renderTrack } from "./tracks.js";
 
 export class Engine {
   constructor() {
@@ -27,21 +25,41 @@ export class Engine {
     // Echo on deck A, fed after the fader: the tail keeps ringing once A is down.
     this.echoSend = new GainNode(this.ctx, { gain: 0 });
     this.echoFeedback = new GainNode(this.ctx, { gain: 0 });
-    const delay = new DelayNode(this.ctx, { delayTime: SPB / 2 });
+    this.delay = new DelayNode(this.ctx, { delayTime: 30 / BPM });
+    const { delay } = this;
     this.decks.A.cross.connect(this.echoSend).connect(delay).connect(this.master);
     delay.connect(this.echoFeedback).connect(delay);
     this.aStart = null; // context time at which deck A's beat 0 lies
+  }
+
+  get spb() {
+    return 60 / clock.bpm;
+  }
+
+  setTempo(bpm) {
+    clock.bpm = bpm;
+    this.delay.delayTime.value = 30 / bpm;
+  }
+
+  // Two own songs: { buffer, bpm, zero } each, `zero` being the second at which
+  // the deck's beat 0 lies. Deck B is sped up or slowed down to deck A's tempo.
+  loadSongs({ A, B }) {
+    this.pack = null;
+    this.setTempo(A.bpm);
+    Object.assign(this.decks.A, A);
+    Object.assign(this.decks.B, B);
   }
 
   // Renders both tracks of a beat pack; does nothing if it is already loaded.
   load(pack) {
     if (this.pack === pack) return;
     this.pack = pack;
+    this.setTempo(BPM);
     for (const name of ["A", "B"]) {
       const samples = renderTrack(name, this.ctx.sampleRate, pack);
       const buffer = this.ctx.createBuffer(1, samples.length, this.ctx.sampleRate);
       buffer.copyToChannel(samples, 0);
-      this.decks[name].buffer = buffer;
+      Object.assign(this.decks[name], { buffer, bpm: BPM, zero: 0 });
     }
   }
 
@@ -67,26 +85,34 @@ export class Engine {
     set(this.echoSend.gain, state.fx ? 0.8 : 0);
   }
 
-  playAt(name, when, offset = 0) {
+  // Plays a deck so that its `beat` sounds at context time `when`.
+  playAt(name, when, beat) {
     this.stop(name);
     const deck = this.decks[name];
     const now = this.ctx.currentTime + 0.005;
-    const late = Math.max(0, now - when);
-    deck.source = new AudioBufferSourceNode(this.ctx, { buffer: deck.buffer });
+    const rate = clock.bpm / deck.bpm;
+    let offset = deck.zero + (beat * 60) / deck.bpm;
+    let start = when;
+    if (offset < 0) { // the song itself begins a little later
+      start -= offset / rate;
+      offset = 0;
+    }
+    const late = Math.max(0, now - start);
+    deck.source = new AudioBufferSourceNode(this.ctx, { buffer: deck.buffer, playbackRate: rate });
     deck.source.connect(deck.low);
-    deck.source.start(Math.max(when, now), offset + late);
+    deck.source.start(Math.max(start, now), offset + late * rate);
   }
 
   startA(fromBeat) {
     const when = this.ctx.currentTime + 0.1;
-    this.aStart = when - fromBeat * SPB;
+    this.aStart = when - fromBeat * this.spb;
     this.echoFeedback.gain.setValueAtTime(0.62, this.ctx.currentTime);
-    this.playAt("A", when, fromBeat * SPB);
+    this.playAt("A", when, fromBeat);
   }
 
   // Starts B so its beat `bBeat` falls exactly on beat `aBeat` of deck A.
   startB(aBeat, bBeat = 0) {
-    this.playAt("B", this.aStart + aBeat * SPB, bBeat * SPB);
+    this.playAt("B", this.aStart + aBeat * this.spb, bBeat);
   }
 
   stop(name) {
@@ -109,6 +135,6 @@ export class Engine {
   heardBeat(time = performance.now()) {
     const elapsed = (time - performance.now()) / 1000;
     const latency = this.ctx.outputLatency || this.ctx.baseLatency || 0;
-    return (this.ctx.currentTime + elapsed - latency - this.aStart) / SPB;
+    return (this.ctx.currentTime + elapsed - latency - this.aStart) / this.spb;
   }
 }

@@ -12,6 +12,9 @@ macOS-Toneinstellungen den DDJ-FLX4 als Ausgabe wählen.
 ## Aufbau
 
 - `js/midi.js`: FLX4-Nachrichten lesen
+- `js/analyse.js`: Tempo, Eins, Blöcke und Übergangsstellen eines Songs erkennen (reine Funktionen)
+- `js/songs.js`: eigene Songs speichern (IndexedDB), dekodieren, Übergänge vorschlagen
+- `js/song-page.js`: Seite „Eigene Songs“
 - `js/tracks.js`: drei Beat-Pakete (House, Disco, Techno, je 125 BPM) berechnen
 - `js/engine.js`: zwei Decks mit EQ und Fadern
 - `js/exercises.js`: 14 Übungen mit Ansagen und Bewertung
@@ -27,6 +30,21 @@ macOS-Toneinstellungen den DDJ-FLX4 als Ausgabe wählen.
 
 Tests: `node --test`
 
+## Schwierigkeit
+
+1. **Geführt:** immer nur ein Griff, mit Countdown, „Danach“ und Marken am Mischpult.
+2. **Weniger Hilfe:** Griffe mit beiden Händen, die Stellen stehen nur in der Wellenform.
+3. **Ohne Hilfe:** keine Ansagen und Marken. Bei eigenen Songs läuft A vorher unterschiedlich lange.
+
+Jede Stufe hat einen eigenen Bestwert.
+
+## Eigene Songs
+
+Unter „Musik“ MP3, M4A oder WAV laden. Sie bleiben im Browser und werden nirgends hochgeladen.
+Die Erkennung geht von einem festen Tempo aus. Sitzt die Eins falsch, lässt sie sich verschieben;
+„Mit Klick anhören“ macht das hörbar. Spotify-Songs gehen nicht, weil Spotify das Mischen in
+anderen Programmen verbietet.
+
 ## Gestaltung
 
 Sachlich wie rekordbox: dunkelgraue Flächen, Tabelle statt Kacheln. Deck A ist
@@ -37,6 +55,6 @@ Hauptknopf. Alle Farben stehen oben in `style.css`. Schrift: Archivo, liegt in
 ## Grenzen
 
 - Play auf Deck B rastet auf den nächsten Schlag ein; gewertet wird der echte Tastendruck.
-- Kein Vorhören im Kopfhörer, keine eigenen Songs, kein Duell.
+- Kein Vorhören im Kopfhörer, kein Duell.
 - Jogwheel, Tempo-Regler und Pads werden ignoriert, Tempo nach Gehör fehlt also noch.
 - Das Echo liegt immer auf Deck A, egal was am Beat-FX-Schalter gewählt ist.

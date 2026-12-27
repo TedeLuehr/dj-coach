@@ -1,11 +1,13 @@
 import { Engine } from "./engine.js";
-import { EXERCISES, facts, GROUPS, PASS } from "./exercises.js";
+import { atLevel, cue, EXERCISES, facts, goalsOf, GROUPS, ideal, LEVELS, PASS, planOf, stepsAhead } from "./exercises.js";
 import { connectController } from "./midi.js";
 import { Mixer } from "./mixer.js";
+import { currentPair, leaveSongs, setUpSongs } from "./song-page.js";
+import { prepare, seconds } from "./songs.js";
 import { renderKnowledge, renderMusic, renderPlan, touchMap } from "./pages.js";
 import { BLOCK, nearest, scoreStart, segments } from "./scoring.js";
-import { BPM, PACKS, renderTrack } from "./tracks.js";
-import { $, best, bestKey, make } from "./util.js";
+import { clock, PACKS, renderTrack } from "./tracks.js";
+import { $, best, bestKey, clockTime, make, top } from "./util.js";
 import { bandPeaks, Waves } from "./waves.js";
 
 const DEFAULTS = {
@@ -16,7 +18,8 @@ const EARLY_LIMIT = 12; // presses further from the target than this are ignored
 
 let engine = null;
 let hardware = false;
-let exercise = null;
+let exercise = null; // as played on the current level
+let level = Math.min(3, Math.max(1, Number(localStorage.getItem("dj-coach-level")) || 1));
 let run = null; // current attempt, null while idle
 let showingResult = false;
 let hasChart = false;
@@ -36,7 +39,9 @@ const TITLES = { home: "Üben", exercise: "Üben", plan: "Lernplan", wissen: "Wi
 function route() {
   if (run) cancel();
   const [, page, id] = location.hash.split("/");
-  exercise = page === "uebung" ? (EXERCISES.find((item) => item.id === id) ?? null) : null;
+  const found = page === "uebung" && EXERCISES.find((item) => item.id === id);
+  exercise = found ? atLevel(found, level) : null;
+  leaveSongs();
   const view = exercise ? "exercise" : page in TITLES ? page : "home";
   showingResult = false;
   for (const name of Object.keys(TITLES)) $(name).hidden = name !== view;
@@ -69,7 +74,7 @@ function shapeOf({ shape }) {
 let group = null; // library filter, null shows every level
 
 function renderHome() {
-  const isPassed = (item) => (best(item) ?? 0) >= PASS;
+  const isPassed = (item) => (top(item) ?? 0) >= PASS;
   const next = EXERCISES.find((item) => !isPassed(item)) ?? EXERCISES.at(-1);
   $("next").href = `#/uebung/${next.id}`;
   $("next-name").textContent = next.name;
@@ -91,15 +96,16 @@ function renderHome() {
   }));
 
   $("library").replaceChildren(...EXERCISES.filter((item) => group === null || item.group === group).map((item) => {
-    const { controls, bars } = facts(item);
-    const score = best(item);
+    const { controls } = facts(item);
     const row = make("tr", { className: item === next ? "current" : "" },
       make("td", {}, shapeOf(item)),
       make("td", {}, make("a", { href: `#/uebung/${item.id}`, textContent: item.name }), make("span", { textContent: item.short })),
       make("td", { textContent: GROUPS[item.group] }),
       make("td", { textContent: controls.join(", ") }),
-      make("td", { className: "number", textContent: bars }),
-      make("td", { className: `number score${isPassed(item) ? " passed" : ""}` }, score === null ? "–" : String(score), meter(score ?? 0)));
+      ...LEVELS.map((_, i) => {
+        const score = best(item, i + 1);
+        return make("td", { className: `number score${score >= PASS ? " passed" : ""}` }, score === null ? "–" : String(score), meter(score ?? 0));
+      }));
     row.onclick = (event) => event.target.closest("a") || (location.hash = `#/uebung/${item.id}`);
     return row;
   }));
@@ -115,32 +121,92 @@ function meter(points) {
 /* ---------- beat packs ---------- */
 
 const PACK_KEY = "dj-coach-pack";
-let pack = localStorage.getItem(PACK_KEY) in PACKS ? localStorage.getItem(PACK_KEY) : "house";
+const storedPack = () => {
+  const stored = localStorage.getItem(PACK_KEY);
+  return stored in PACKS || stored === "songs" ? stored : "house";
+};
+let pack = storedPack();
+let pair = null; // own songs on the decks, once loaded
+let loading = null; // promise of the current preparation
 const packPeaks = new Map();
 
-function showPeaks() {
+function peaksOf(id) {
   const rate = 22050;
-  if (!packPeaks.has(pack)) {
-    packPeaks.set(pack, Object.fromEntries(["A", "B"].map((d) => [d, bandPeaks(renderTrack(d, rate, pack), rate)])));
+  if (!packPeaks.has(id)) {
+    packPeaks.set(id, Object.fromEntries(["A", "B"].map((d) => [d, bandPeaks(renderTrack(d, rate, id), rate)])));
   }
-  for (const view of [waves, preview]) {
-    view.peaks = packPeaks.get(pack);
-    view.draw();
-  }
+  return packPeaks.get(id);
+}
+
+function showPeaks() {
+  preview.peaks = peaksOf(pack in PACKS ? pack : "house");
+  preview.draw();
+  if (pack in PACKS) waves.peaks = preview.peaks;
+  waves.draw();
+}
+
+// Cuts both songs so that the exercise's block border lands on the mix point.
+function loadPair() {
+  const item = exercise;
+  pair = null;
+  waves.peaks = null;
+  loading = (async () => {
+    const chosen = await currentPair();
+    if (!chosen) {
+      pack = "house";
+      localStorage.setItem(PACK_KEY, pack);
+      showPeaks();
+      return;
+    }
+    const ready = await prepare(item, chosen.a, chosen.b, chosen.out, bandPeaks);
+    if (exercise !== item || pack !== "songs") return;
+    pair = { ...chosen, ...ready };
+    waves.peaks = ready.peaks;
+  })().finally(() => {
+    if (exercise === item && !run) {
+      loading = null;
+      renderIdle();
+    }
+  });
 }
 
 function renderPacks() {
-  $("packs").replaceChildren(...Object.entries(PACKS).map(([id, { name }]) => {
+  const text = pack !== "songs" ? "" : !pair ? "Songs werden geladen …"
+    : `A: ${pair.a.name}, Übergang bei ${clockTime(seconds(pair.a, pair.out))}. B: ${pair.b.name}.`;
+  $("pair-now").replaceChildren(text, ...(pair && !run ? [" ", make("a", { className: "link", href: "#/musik/eigene", textContent: "Ändern" })] : []));
+  $("packs").replaceChildren(...[...Object.entries(PACKS), ["songs", { name: "Eigene Songs" }]].map(([id, { name }]) => {
     const button = make("button", { type: "button", className: "pad", textContent: name, disabled: Boolean(run) });
     button.setAttribute("aria-pressed", id === pack);
-    button.onclick = () => {
+    button.onclick = async () => {
+      if (id === "songs" && !(await currentPair())) {
+        location.hash = "#/musik/eigene";
+        return;
+      }
       pack = id;
       localStorage.setItem(PACK_KEY, id);
-      renderPacks();
+      if (id === "songs") loadPair();
+      renderIdle();
       setTimeout(showPeaks, 20); // let the pressed pad paint first
     };
     return button;
   }));
+}
+
+function renderLevels() {
+  $("levels").replaceChildren(...LEVELS.map(({ name }, i) => {
+    const button = make("button", { type: "button", className: "pad", textContent: name, disabled: Boolean(run) });
+    button.setAttribute("aria-pressed", i + 1 === level);
+    button.onclick = () => {
+      level = i + 1;
+      localStorage.setItem("dj-coach-level", level);
+      exercise = atLevel(EXERCISES.find((item) => item.id === exercise.id), level);
+      showingResult = false;
+      openExercise();
+      $("levels").children[i].focus();
+    };
+    return button;
+  }));
+  $("level-text").textContent = LEVELS[level - 1].text;
 }
 
 /* ---------- controls ---------- */
@@ -171,8 +237,8 @@ function pressB(beat) {
   if (!targets || (!repeats && run.starts.size)) return;
   const target = nearest(beat, targets);
   if (run.starts.has(target)) return;
-  if (Math.abs(beat - target) > EARLY_LIMIT) return flash("Noch nicht, warte auf den neuen Block");
-  const result = scoreStart(beat, target, BPM);
+  if (Math.abs(beat - target) > EARLY_LIMIT) return flash("Zu früh, das zählt noch nicht. Warte auf den neuen Block.");
+  const result = scoreStart(beat, target, clock.bpm);
   run.starts.set(target, result);
   // Quantised like a DJ app: B always runs in time, the score uses the real press.
   const startBeat = Math.round(beat);
@@ -185,7 +251,7 @@ function pressB(beat) {
     run.prompts = plan.prompts;
   }
   mixer.show(state, playing());
-  flash(result.points >= 90 ? "Genau auf der Eins" : result.text);
+  if (level < 3) flash(result.points >= 90 ? "Play war genau auf der Eins." : `Play: ${result.text}`);
 }
 
 function flash(text) {
@@ -201,8 +267,12 @@ const setupItems = () => exercise.setup.map((item) => ({
 function openExercise() {
   $("title").textContent = exercise.name;
   $("detail").textContent = exercise.detail;
-  $("steps").replaceChildren(...exercise.steps.map((text) => make("li", { textContent: text })));
+  $("steps").replaceChildren(...(exercise.steps ?? planOf(exercise).map((goal) => `${goal.when}: ${goal.action}`))
+    .map((text) => make("li", { textContent: text })));
   resetControls();
+  pack = storedPack();
+  if (pack === "songs") loadPair();
+  else showPeaks();
   renderIdle();
 }
 
@@ -218,9 +288,7 @@ function resetControls() {
 }
 
 // Every control the exercise touches or checks.
-const usedControls = ({ setup, prompts = [], targets, startControls = ["playB"] }) => [
-  "playA", ...setup.map((item) => item.key), ...prompts.flatMap((p) => p.controls), ...(targets ? startControls : []),
-];
+const usedControls = (item) => ["playA", ...item.setup.map(({ key }) => key), ...planOf(item).flatMap((goal) => goal.controls)];
 
 const playing = () => ({ A: Boolean(run), B: run ? run.b.parked === undefined : false });
 
@@ -229,19 +297,26 @@ const idleView = (item) => ({
   beat: item.startBeat,
   state: item === exercise ? state : { ...DEFAULTS, ...Object.fromEntries(item.setup.map((s) => [s.key, s.preset])) },
   b: { parked: item.bRunning ? item.startBeat : (item.bFrom ?? 0) },
-  goals: goalsOf(item),
+  goals: item === exercise && level === 3 ? [] : goalsOf(item),
+  plain: item === exercise && level === 3,
 });
 
 async function begin() {
   if (!engine) {
     if (!(await boot()) || hardware) return; // with a controller, check the knobs first
   }
-  if (run || engine.ctx.state !== "running") return;
+  if (loading) await loading;
+  if (!exercise || run || engine.ctx.state !== "running") return;
   showingResult = false;
   resetControls();
   if (!setupItems().every((item) => item.done)) return renderIdle();
-  engine.load(pack);
-  engine.startA(exercise.startBeat);
+  if (pair && pack === "songs") engine.loadSongs(pair.decks);
+  else engine.load(pack);
+  engine.apply(state);
+  // Without help and with an audible change ahead, A plays up to two more
+  // blocks, so waiting for the change beats counting from the start.
+  const spare = pair && pack === "songs" && pair.clear && level === 3 ? Math.min(2, Math.floor(pair.zero.A / BLOCK)) : 0;
+  engine.startA(exercise.startBeat - BLOCK * Math.floor(Math.random() * (spare + 1)));
   if (exercise.bRunning) engine.startB(exercise.startBeat, exercise.startBeat);
   run = {
     initial: { ...state },
@@ -251,6 +326,7 @@ async function begin() {
     end: exercise.endBeat,
     stopB: null,
     flash: null,
+    listen: spare > 0, // several blocks may pass before the right one
     b: exercise.bRunning ? { at: exercise.startBeat, from: exercise.startBeat } : { parked: exercise.bFrom ?? 0 },
   };
   renderIdle();
@@ -277,7 +353,7 @@ function tick() {
   if (beat >= run.end) return finish();
   renderCount(beat);
   renderPrompt(beat);
-  waves.draw({ beat, state, b: run.b, goals: openGoals() });
+  waves.draw({ beat, state, b: run.b, goals: level < 3 ? openGoals() : [], plain: level === 3 });
   requestAnimationFrame(tick);
 }
 
@@ -293,11 +369,13 @@ function finish() {
     : exercise.judge(finished);
   const points = Math.round(parts.reduce((sum, p) => sum + p.weight * p.points, 0));
   const weakest = parts.reduce((a, b) => (b.points < a.points ? b : a));
-  if (points > (best(exercise) ?? -1)) localStorage.setItem(bestKey(exercise), points);
+  if (points > (best(exercise, level) ?? -1)) localStorage.setItem(bestKey(exercise, level), points);
 
   $("points").replaceChildren(make("strong", { textContent: points }), " von 100", meter(points));
   $("notes").replaceChildren(...parts.flatMap((p) => p.texts).map((text) => make("li", { textContent: text })));
-  $("tip").textContent = weakest.points >= 90 ? "Sauber. Wiederhol es, bis es jedes Mal klappt." : weakest.tip;
+  $("tip").textContent = weakest.points < 90 ? weakest.tip
+    : level < 3 ? `Sauber. Stell als Nächstes auf „${LEVELS[level].name}“.`
+      : "Sauber, und das ganz ohne Hilfe.";
   if (chart) drawChart(finished, chart);
   hasChart = Boolean(chart);
   renderIdle();
@@ -334,18 +412,21 @@ function renderSetup() {
   $("setup").replaceChildren(...items.map(({ text, done }) =>
     make("li", { textContent: text, className: done ? "ok" : "" })));
   mixer.highlight(hardware ? items.filter((item) => !item.done).map((item) => item.key) : []);
-  $("main").disabled = !ready;
-  $("main").textContent = !ready ? "Stell erst die Regler ein" : showingResult ? "Noch mal" : "Übung starten";
+  $("main").disabled = !ready || Boolean(loading);
+  $("main").textContent = loading ? "Lädt …" : !ready ? "Stell erst die Regler ein" : showingResult ? "Noch mal" : "Übung starten";
   if (showingResult) return;
   $("headline").textContent = ready ? "Bereit" : "Regler einstellen";
   $("hint").textContent = ready
-    ? hardware ? "Drück Play auf Deck A oder klick auf „Übung starten“." : "Der Coach zählt mit und sagt dir, wann du dran bist."
+    ? hardware ? "Drück Play auf Deck A oder klick auf „Übung starten“." : LEVELS[level - 1].text
     : "Die markierten Regler im Mischpult stehen noch falsch. Reagiert einer nicht, beweg ihn kurz.";
 }
 
 function renderIdle() {
   const running = Boolean(run);
   renderPacks();
+  renderLevels();
+  $("count").classList.toggle("off", level === 3);
+  $("then").textContent = "";
   $("main").dataset.icon = running ? "stop" : "play";
   $("stage").classList.remove("go");
   $("stage").classList.toggle("running", running);
@@ -356,10 +437,11 @@ function renderIdle() {
   $("main").classList.toggle("quiet", running);
   mixer.use(usedControls(exercise), { hardware, caps: exercise.caps });
   mixer.highlight([]);
+  mixer.aim({});
   mixer.show(state, playing());
-  const score = best(exercise);
+  const score = best(exercise, level);
   $("best").textContent = running || score === null ? "" : `Bestwert ${score}`;
-  const following = EXERCISES[EXERCISES.indexOf(exercise) + 1];
+  const following = EXERCISES[EXERCISES.findIndex((item) => item.id === exercise.id) + 1];
   $("following").hidden = !(showingResult && following && score >= PASS);
   if (following) {
     $("following").href = `#/uebung/${following.id}`;
@@ -378,8 +460,7 @@ function renderIdle() {
 }
 
 function renderCount(beat) {
-  if (beat < 0) return;
-  const inBlock = Math.floor(beat) % BLOCK;
+  const inBlock = ((Math.floor(beat) % BLOCK) + BLOCK) % BLOCK;
   const last = inBlock >= BLOCK - 4;
   [...$("beats").children].forEach((lamp, i) => {
     lamp.className = i === inBlock % 4 ? (last ? "on last" : "on") : "";
@@ -387,40 +468,64 @@ function renderCount(beat) {
   $("bar").textContent = `Takt ${Math.floor(inBlock / 4) + 1} von 8`;
 }
 
-// Everything still to do, as { beat, action, hint, controls }.
-const startGoal = (item, beat) => ({
-  beat,
-  action: item.startAction ?? "Play auf Deck B",
-  hint: item.startHint ?? "Finger auf Play von Deck B.",
-  controls: item.startControls ?? ["playB"],
-});
-function goalsOf(item, prompts = item.prompts ?? [], starts = new Map()) {
-  const open = item.targets && (item.repeats || !starts.size) ? item.targets.filter((t) => !starts.has(t)) : [];
-  return [...prompts, ...open.map((beat) => startGoal(item, beat))];
-}
 const openGoals = () => goalsOf(exercise, run.prompts, run.starts);
 
-const nextGoal = (beat) =>
-  openGoals().filter((goal) => beat < goal.beat + 3).sort((a, b) => a.beat - b.beat)[0] ?? null;
+const bars = (beats) => {
+  const n = Math.ceil(beats / 4);
+  return `${n} ${n === 1 ? "Takt" : "Takten"}`;
+};
+const wait = (goal, beat) => {
+  const left = Math.ceil(goal.beat - beat);
+  return left <= 4 ? `in ${left}` : `in ${bars(left)}`;
+};
+
+const over = () => ({
+  headline: exercise.targets && !run.starts.size ? "Deck B wurde nicht gestartet" : "Geschafft",
+  hint: "Gleich kommt die Auswertung.", then: "",
+});
+
+// One thing at a time: the headline is the step at hand, below it how to do it,
+// and one quiet line says what follows.
+function guide(beat) {
+  const { now, next, later } = cue(stepsAhead(exercise, run.prompts, run.starts, beat), beat);
+  // A slow move is settled two beats before the next step gets the headline.
+  const soon = next && now?.until && next.beat - beat <= 2;
+  if (now && !soon) {
+    const rest = now.until ? now.until - beat : 0;
+    return {
+      go: true, goal: now,
+      headline: `Jetzt: ${now.action}`,
+      hint: rest > 4 ? `${now.hint} Noch ${Math.ceil(rest / 4)} Takte.` : now.until ? `${now.hint} Noch ${Math.ceil(rest)}.` : now.hint,
+      then: next ? `Danach ${wait(next, beat)}: ${next.action}` : "Danach bist du fertig.",
+    };
+  }
+  if (!next) return { ...over() };
+  return {
+    goal: next, headline: `${next.action} ${wait(next, beat)}`, hint: next.hint,
+    then: later ? `Danach: ${later.action}` : "",
+  };
+}
 
 function renderPrompt(beat) {
-  const goal = nextGoal(beat);
-  const left = goal ? Math.ceil(goal.beat - beat) : null;
-  const go = Boolean(goal) && left <= 0;
-  $("stage").classList.toggle("go", go);
-  mixer.highlight(goal && left <= 8 ? goal.controls : []);
-  let headline = "Gleich kommt die Auswertung";
-  let hint = "Lass alles so stehen.";
-  if (goal) {
-    hint = goal.hint;
-    if (go) headline = `Jetzt: ${goal.action}!`;
-    else if (left <= 4) headline = `${goal.action} in ${left}`;
-    else headline = `${goal.action} in ${Math.ceil(left / 4)} Takten`;
-  }
-  if (run.flash && beat < run.flash.until) headline = run.flash.text;
+  let view;
+  if (level === 1) view = guide(beat);
+  else if (level === 2) {
+    const { now, next } = cue(stepsAhead(exercise, run.prompts, run.starts, beat), beat);
+    const goal = now ?? next;
+    view = goal
+      ? { headline: goal.action, hint: `${goal.when}. Zähl selbst mit.`, then: "" }
+      : { ...over() };
+  } else view = { headline: "Du bist dran", hint: run.listen ? "Warte, bis sich Song A hörbar verändert. Dort beginnt dein Block." : "Warte auf den nächsten neuen Block. Der Ablauf steht unten.", then: "" };
+
+  const near = view.go || (view.goal && view.goal.beat - beat <= 8);
+  $("stage").classList.toggle("go", Boolean(view.go));
+  mixer.highlight(level === 1 && near ? view.goal.controls : []);
+  mixer.aim(level === 1 && near ? ideal(view.goal, Math.max(beat, view.goal.beat)) : {});
+  if (run.flash && beat < run.flash.until) view.then = run.flash.text;
   // Only touch the DOM on change, so the live region stays quiet.
-  if ($("headline").textContent !== headline) $("headline").textContent = headline;
-  if ($("hint").textContent !== hint) $("hint").textContent = hint;
+  for (const [id, text] of [["headline", view.headline], ["hint", view.hint], ["then", view.then]]) {
+    if ($(id).textContent !== text) $(id).textContent = text;
+  }
 }
 
 /* ---------- start-up ---------- */
@@ -462,7 +567,7 @@ function boot() {
     const created = new Engine();
     await created.resume();
     engine = created;
-    engine.load(pack);
+    engine.load(pack in PACKS ? pack : "house");
     engine.apply(state);
     await connect();
     if (exercise) renderIdle();
@@ -475,6 +580,10 @@ $("main").onclick = () => (run ? cancel() : begin());
 $("connection").textContent = "Steck den FLX4 an und schließ rekordbox";
 
 let filterTimer = null;
+const lasting = (key, usual) => {
+  const goal = planOf(exercise).find((g) => g.until && g.controls.includes(key));
+  return goal ? goal.until - goal.beat : usual;
+};
 const step = (key, amount) => () => setControl(key, Math.min(1, Math.max(0, state[key] + amount)));
 const KEYS = {
   a: () => press("playA"),
@@ -488,15 +597,14 @@ const KEYS = {
   4: () => setControl("highB", state.highB > 0.25 ? 0 : 0.5),
   5: () => setControl("midA", state.midA > 0.25 ? 0 : 0.5),
   6: () => setControl("midB", state.midB > 0.25 ? 0 : 0.5),
-  // Held for four bars, the filter travels exactly from centre to the right.
+  // Held down, the filters travel exactly as long as the exercise wants.
   f: () => {
     clearInterval(filterTimer);
-    filterTimer = setInterval(step("filterA", (0.5 * 0.04 * BPM) / (60 * 16)), 40);
+    filterTimer = setInterval(step("filterA", (0.5 * 0.04 * clock.bpm) / (60 * lasting("filterA", 16))), 40);
   },
-  // Deck B's filter travels from the right back to the centre in eight bars.
   g: () => {
     clearInterval(filterTimer);
-    filterTimer = setInterval(() => setControl("filterB", Math.max(0.5, state.filterB - (0.5 * 0.04 * BPM) / (60 * 32))), 40);
+    filterTimer = setInterval(() => setControl("filterB", Math.max(0.5, state.filterB - (0.5 * 0.04 * clock.bpm) / (60 * lasting("filterB", 32)))), 40);
   },
   ArrowRight: step("xfade", 0.04),
   ArrowLeft: step("xfade", -0.04),
@@ -520,6 +628,7 @@ addEventListener("keyup", (event) => {
 });
 addEventListener("blur", () => clearInterval(filterTimer));
 
+setUpSongs();
 addEventListener("hashchange", route);
 route();
 

@@ -1,6 +1,8 @@
 // Renders the practice tracks as raw samples, so beat positions are exact.
 
 export const BPM = 125;
+// Tempo of whatever deck A is playing; own songs change it.
+export const clock = { bpm: BPM };
 export const BLOCKS = 6;
 const BEATS_PER_BLOCK = 32;
 
