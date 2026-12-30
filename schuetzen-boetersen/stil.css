@@ -1,0 +1,159 @@
+@font-face{font-family:"Grenze Gotisch";src:url(schriften/grenze-gotisch-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Hanken Grotesk";src:url(schriften/hanken-grotesk-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+
+/* Farben: Uniform (loden), Schärpe (blatt), Königsscheibe (scheibe, schrift), Kreisschützenfest (festrot) */
+:root{
+  --loden:#17402f; --blatt:#1d7a4c; --scheibe:#dfeab8; --schrift:#2e2811; --festrot:#981219; --silber:#d3d8d4;
+  --rand:clamp(1.25rem,5vw,5rem); --luft:clamp(4rem,9vw,8rem);
+  --zier:"Grenze Gotisch","Hanken Grotesk",serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:#fff;color:var(--schrift);font:400 1.125rem/1.6 "Hanken Grotesk",system-ui,sans-serif}
+img{display:block;max-width:100%;height:auto}
+h1,h2,h3{font-family:var(--zier);font-weight:600;line-height:1;margin:0;text-wrap:balance}
+h1{font-size:clamp(3.4rem,9vw,7.5rem);line-height:.86}
+h2{font-size:clamp(2.6rem,5.2vw,4.4rem);line-height:.95}
+h3{font-size:clamp(1.7rem,2.4vw,2.1rem)}
+p{margin:0 0 1.1em;max-width:62ch;text-wrap:pretty}
+p:last-child{margin-bottom:0}
+a{color:var(--blatt);text-underline-offset:.2em;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:3px}
+:focus-visible{outline:3px solid #e0a100;outline-offset:3px}
+.sprung{position:absolute;left:-999px}
+.sprung:focus{left:1rem;top:1rem;z-index:9;background:#fff;padding:.75rem 1rem}
+.nur-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* Kopf */
+.kopf{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 2rem;padding:.9rem var(--rand)}
+.marke{display:flex;align-items:center;gap:.8rem;font:600 1.5rem/1 var(--zier);color:var(--schrift);text-decoration:none}
+.marke img{width:62px}
+.kopf ul{display:flex;flex-wrap:wrap;gap:0 1.6rem;list-style:none;margin:0;padding:0}
+.kopf li a{display:block;padding:.65rem 0;color:inherit;text-decoration:none;font-weight:550}
+.kopf li a:hover,.kopf [aria-current]{box-shadow:inset 0 -3px var(--blatt)}
+
+.abschnitt{padding:var(--luft) var(--rand)}
+.kopfzeile{padding:clamp(2.5rem,6vw,5rem) var(--rand);background:var(--loden);color:#fff}
+.kopfzeile p{margin-top:1.4rem;font-size:1.3rem;line-height:1.45;max-width:44ch}
+
+.knopf{display:inline-block;padding:.85rem 1.4rem;background:var(--scheibe);color:var(--schrift);font-weight:650;text-decoration:none;border-radius:3px}
+.knopf:hover{background:#fff}
+.leise{color:#fff;font-weight:600;padding:.85rem 0}
+.wege{display:flex;flex-wrap:wrap;gap:.6rem 1.8rem;margin-top:2rem}
+
+/* Start */
+.start{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);background:linear-gradient(var(--loden) calc(100% - 4.5rem),#fff 0)}
+.start-text{align-self:center;padding:3rem 2.5rem 7.5rem var(--rand);color:#fff}
+.start-text p{margin-top:1.8rem;font-size:1.3rem;line-height:1.45;max-width:34ch}
+.start figure{margin:0;position:relative}
+.start figure img{width:100%;height:100%;min-height:34rem;max-height:46rem;object-fit:cover;object-position:52% 30%}
+/* Schärpe: grün-weiß mit goldener Franse, wie auf dem Foto */
+.schaerpe{position:absolute;left:-2.5rem;bottom:2rem;display:flex;color:#fff;font-weight:600;line-height:1.3}
+.schaerpe span{padding:.8rem 1.6rem .8rem 1.3rem;background:linear-gradient(#fff 0 9px,var(--blatt) 0 calc(100% - 9px),#fff 0);padding-block:1.35rem}
+.schaerpe::after{content:"";width:18px;background:repeating-linear-gradient(#d9a520 0 3px,#a87908 3px 5px)}
+
+/* Termine */
+.termine{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(2rem,5vw,5rem);align-items:start}
+.ksf{background:var(--festrot);color:#fff;padding:clamp(1.5rem,3.5vw,3rem);display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:1.5rem 2rem;align-items:center}
+.ksf h2{font-size:clamp(2.4rem,3.7vw,3.4rem)}
+.ksf a{color:#fff;font-weight:650}
+.ksf .datum{font:600 clamp(1.9rem,2.8vw,2.6rem)/1 var(--zier);margin:.9rem 0 1.2rem}
+.terminliste{list-style:none;margin:1.8rem 0 0;padding:0}
+.terminliste li{display:grid;grid-template-columns:6.2rem 1fr;gap:1.2rem;padding:1.4rem 0}
+.terminliste li+li{border-top:1px solid #cfd4c0}
+.terminliste time{font:600 1.35rem/1 var(--zier);color:var(--blatt)}
+.terminliste time b{display:block;font-size:3.3rem;line-height:.8;font-weight:600}
+.terminliste p{margin:.35rem 0 0}
+
+/* Königskette */
+.kette{background:var(--loden);color:#fff}
+.kette-kopf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2rem 4rem;align-items:end}
+.kette-kopf a{color:var(--scheibe)}
+.koenig{margin:clamp(2rem,4vw,3.5rem) 0 1.5rem;display:grid;grid-template-columns:auto 1fr;gap:0 1.6rem;align-items:center;min-height:8.5rem}
+.koenig-jahr{font:600 clamp(4rem,9vw,7.5rem)/.8 var(--zier);color:var(--scheibe)}
+.koenig-name{font:600 clamp(1.9rem,4vw,3.2rem)/1 var(--zier);margin:0}
+.koenig-mehr{margin:.5rem 0 0}
+.suche{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin-bottom:1rem}
+.suche label{font-weight:600}
+.suche input{font:inherit;color:var(--schrift);background:#fff;border:0;border-radius:3px;padding:.65rem .9rem;width:15rem;max-width:100%}
+.plaketten{list-style:none;margin:0;padding:1rem 0 3rem;display:grid;grid-template-columns:repeat(var(--n,16),1fr);row-gap:.9rem;position:relative}
+.plaketten li{display:grid;place-items:center;transform:translateY(var(--y,0))}
+.plaketten button{width:clamp(44px,92%,66px);aspect-ratio:1;border-radius:50%;border:2px solid #8f9a94;box-shadow:inset 0 0 0 3px var(--silber),inset 0 0 0 4px #9ba59f;background:var(--silber);color:#26352d;font:600 clamp(1rem,1.3vw,1.12rem)/1 var(--zier);cursor:pointer;padding:0;position:relative}
+.plaketten button:hover{background:#fff}
+.plaketten button.treffer{background:var(--scheibe);border-color:var(--scheibe);box-shadow:none}
+.plaketten button[aria-pressed=true]{background:#e6b32e;border-color:#fff;box-shadow:none;transform:scale(1.14);z-index:1}
+.plaketten.gesucht button:not(.treffer):not([aria-pressed=true]){opacity:.32}
+
+/* Text und Bild */
+.paar{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(2rem,5vw,5rem);align-items:center}
+.paar.links{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}
+.paar h2{margin-bottom:1.5rem}
+figure{margin:0}
+figure img{width:100%}
+figcaption{margin-top:.6rem;font-size:1rem;line-height:1.45;max-width:60ch}
+.scheibengrund{background:var(--scheibe)}
+.scheibengrund a{color:#12583a}
+
+.berichte{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3rem clamp(1.5rem,3vw,3rem);margin-top:2.5rem}
+.berichte article:nth-child(1){grid-column:span 7}
+.berichte article:nth-child(2){grid-column:span 5;align-self:end}
+.berichte article:nth-child(3){grid-column:3/span 9;display:grid;grid-template-columns:1.3fr 1fr;gap:2rem;align-items:center}
+.berichte h3{margin:1.1rem 0 .5rem}
+.berichte article:nth-child(3) h3{margin-top:0}
+
+.bilder{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.6rem;margin-top:2.5rem}
+.bilder img{width:100%;height:100%;object-fit:cover;aspect-ratio:3/2;grid-column:span 2}
+.bilder img.gross{grid-column:span 4;grid-row:span 2}
+
+/* Festablauf */
+.ablauf{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2rem clamp(2rem,5vw,5rem);margin-top:2.5rem}
+.ablauf h3{margin-bottom:.8rem;color:var(--blatt)}
+
+/* Listen */
+.aemter{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr));gap:1.4rem 2.5rem;margin:0}
+.aemter dt{font-size:1rem}
+.aemter dd{margin:0;font:600 1.6rem/1.1 var(--zier)}
+.aemter dd small{display:block;font:400 1rem/1.5 "Hanken Grotesk",sans-serif;margin-top:.25rem}
+.tabelle{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+caption{text-align:left;font:600 2.2rem/1 var(--zier);padding-bottom:1rem}
+th,td{text-align:left;padding:.45rem 1rem .45rem 0;border-bottom:1px solid #dfe3d2;vertical-align:top}
+tbody th{font:600 1.25rem/1.3 var(--zier);color:var(--blatt);width:6rem}
+.tafeln{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(2rem,6vw,6rem);align-items:start}
+.schmal h2{font-size:2.1rem;margin:2.6rem 0 .8rem}
+.schmal li{max-width:62ch}
+.schmal h1{font-size:clamp(3rem,6vw,5rem);margin-bottom:2rem}
+.abstand{margin-top:var(--luft)}
+.downloads{list-style:none;padding:0;margin:1.5rem 0 0}
+.downloads li{padding:.5rem 0}
+
+.fuss{background:var(--loden);color:#fff;padding:clamp(3rem,6vw,5rem) var(--rand) 2rem}
+.fuss a{color:#fff}
+.fuss-oben{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2rem 4rem;align-items:end}
+.fuss h2{margin-bottom:1rem}
+.fuss-unten{display:flex;flex-wrap:wrap;gap:.4rem 1.8rem;margin-top:3rem;font-size:1rem}
+
+@media (max-width:900px){
+  .start,.termine,.kette-kopf,.paar,.paar.links,.tafeln{grid-template-columns:minmax(0,1fr)}
+  .start{background:var(--loden)}
+  .start-text{padding:2.5rem var(--rand)}
+  .start figure img{min-height:0;max-height:none;aspect-ratio:1.15;object-position:50% 40%}
+  .schaerpe{left:0;bottom:1.2rem}
+  .paar.links figure{order:-1}
+  .berichte article:nth-child(n){grid-column:1/-1;display:block}
+  .berichte article:nth-child(3) h3{margin-top:1.1rem}
+  .bilder img,.bilder img.gross{grid-column:span 3;grid-row:auto}
+  .bilder img.gross{grid-column:1/-1}
+}
+@media (max-width:640px){
+  body{font-size:1.0625rem}
+  .kopf{padding-bottom:.3rem}
+  .kopf nav{width:100%}
+  .kopf ul{justify-content:space-between;gap:0 .8rem}
+  .ksf,.ablauf{grid-template-columns:minmax(0,1fr)}
+  .ksf img{max-width:15rem;order:-1;margin-inline:auto}
+  .terminliste li{grid-template-columns:5rem 1fr}
+  .koenig{grid-template-columns:1fr;gap:.6rem;min-height:11rem;align-content:end}
+}
+@media (prefers-reduced-motion:no-preference){.plaketten button{transition:transform .18s,background-color .18s,opacity .18s}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
